@@ -1101,3 +1101,28 @@ Dark and Light) in a **separate Settings item**, and wheel sensitivity too.
   the 1 px border), so the fill is `lv_obj_set_pos(fill, 0, 0)`, height
   `scale(15) - 2`, width `(scale(28) - 2) * percent / 100`. The variants the owner
   compared and rejected: 2 px (`pos 1,1`, `-4`), and no border / full body.
+
+## hopper and tower: two games from the bidhata fork (2026-12-06)
+
+Both are pages taken from `bidhata/bidhata-sonix-h1`
+(`sonix-player/src/gui/{hopper,tower}/*` + `src/system/audio/gamesound.*`,
+GPL-3.0). They draw everything themselves (no art assets), so the port is small:
+
+- The screen is created in the addon entry (`<id>_screen = lv_obj_create(NULL)`)
+  before `<id>_init(host)`; in the fork `gui.c` did that. `init` takes
+  `const sonix_addon_host_t *` now, not `gui_config_t *`.
+- Best score: `config_get_int/set_int("hopper"/"tower","best")` + `config_save()`
+  became `common/store` on `<host->dir>/settings.ini` (key `best`); written on
+  game over and on unload.
+- `tr()` is not available to addons: the six keys (`tower_tap_to_drop`,
+  `tower_perfect`, `tower_game_over`, `tower_best`, `tower_tap_again`,
+  `hopper_hint`) are plain English literals now.
+- Fonts: `font_ui_64_bold` and `font_ui_24_bold` are not on `exports.list`;
+  mapped to `font_ui_36_bold` and `font_ui_24`.
+- `gamesound` is copied into each addon under `src/system/audio/` (it is not in
+  `common/`, so the other addons do not carry it). It starts a mixer thread;
+  `gamesound_stop()` joins it. `stop()` also deletes the tick timer
+  (`power_forget_timer` + `lv_timer_delete`) and, in tower, frees the sky buffer.
+- Leaving is the shell's back arrow (top-left); the games do not hide it, and
+  `"unload": "leave"` unloads them. Verified in the simulator: both render,
+  open/stop, and re-open; `settings.ini` appears only after a game over.

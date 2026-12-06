@@ -1,0 +1,9 @@
+{
+	"api": 1,
+	"title": "Tower",
+	"titles": { "Russian": "Tower" },
+	"section": "more",
+	"version": "0.1.0",
+	"icon": "icon.png",
+	"unload": "leave"
+}

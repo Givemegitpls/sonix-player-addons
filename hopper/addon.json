@@ -1,0 +1,9 @@
+{
+	"api": 1,
+	"title": "Hopper",
+	"titles": { "Russian": "Hopper" },
+	"section": "more",
+	"version": "0.1.0",
+	"icon": "icon.png",
+	"unload": "leave"
+}

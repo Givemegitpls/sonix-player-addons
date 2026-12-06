@@ -844,6 +844,7 @@ place to find out. This is the state behind the list:
 | `cassette` | yes | a decorative page: it has run on a device, and what it adds to a build is a small `.so` and its sprites |
 | `quiz` | yes | played on a device (owner, 2026-11-16/17): the artist difficulty, the library's own separator settings and the back guard were checked there; the merged Survival (hearts and points in one mode, Skip, healing every ten rounds) has only been built, not played (2026-11-17) |
 | `addonstore` | yes | installed, updated and removed addons on a device (owner, 2026-11-16); its self-update is the same rename path |
+| `hopper`, `tower` | no | games from the bidhata fork (self-drawn, no art); built and checked in the simulator, not yet on a device |
 
 A plain `make` builds all of them, and that is deliberate: a developer's machine
 is where the unverified ones are supposed to be tried. A tag cannot smuggle one
