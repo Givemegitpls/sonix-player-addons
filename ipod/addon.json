@@ -1,0 +1,9 @@
+{
+	"api": 1,
+	"title": "iPod",
+	"titles": { "Russian": "iPod" },
+	"section": "music",
+	"version": "0.1.0",
+	"icon": "icon.png",
+	"unload": "leave"
+}

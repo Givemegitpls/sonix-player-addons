@@ -257,10 +257,30 @@ carries the key: its workers, its account table and its `owns_paths` are the
 player's own dependencies, not a page's.
 
 App addons in this tree opted in (`2048`, `addonstore`, `cassette`, `daily`,
-`dino`, `flappybird`, `gearboy`, `gravity`, `hello`, `quiz`, `tictactoe`); the
-services stayed out. `gravity` and `gearboy` are the two that matter most — a
-307 KB frame plus game statics, and a whole cartridge in RAM plus an emulator
-thread and its stack.
+`dino`, `flappybird`, `gearboy`, `gravity`, `hello`, `ipod`, `quiz`,
+`tictactoe`); the services stayed out. `gravity` and `gearboy` are the two that
+matter most — a 307 KB frame plus game statics, and a whole cartridge in RAM
+plus an emulator thread and its stack.
+
+`ipod` is a page taken from Rage-os (`hkhrithik007/Rage-os`,
+`sonix-player/src/gui/nowplaying/ipodmode.*`, GPL-3.0). Changed to fit this fork:
+the Rage-os shell helper (`sx_mini_hide_on_screen`) is replaced by the player's
+own status-bar handling; the header and the title use the non-bold faces the
+player exports (`font_ui_20_bold`/`font_ui_24_bold` are not on `exports.list`);
+Cover Flow borrows the album carousel's cover slots (`COVERLOADER_COVERFLOW_BASE`)
+rather than growing the pool, because this fork keeps the player's 108 slots; the
+480-wide design maps by width onto the whole panel (`scale_w = screen_width`, not
+Rage-os's aspect-preserving `min`) so nothing is left on the right; the iPod's
+lower body is gone, leaving only the click wheel on black; and the LCD follows
+the player's theme (`theme_is_dark()`), so a dark/AMOLED player gets a dark
+screen. The sleeve is redrawn when the cover's pixels change (a content
+fingerprint), because `player_cover_image()` returns the same address for the
+whole run. Its **Settings** item keeps two choices in
+`Addons/ipod/settings.ini` (`common/store`): the theme (System/Dark/Light, System
+following `theme_is_dark()`) and the wheel speed (Slow/Normal/Fast, a divisor on
+the detent arc in `wheel_steps()`). A theme change repaints the page in place —
+the screen's children are rebuilt through `gui_post`, because the wheel cannot be
+deleted from inside its own event.
 
 `gui_post()` calls an addon makes are safe: the shell drops queued callbacks
 whose function lies inside the library's mapping before it unmaps it.
@@ -824,6 +844,7 @@ place to find out. This is the state behind the list:
 | `cassette` | yes | a decorative page: it has run on a device, and what it adds to a build is a small `.so` and its sprites |
 | `quiz` | yes | played on a device (owner, 2026-11-16/17): the artist difficulty, the library's own separator settings and the back guard were checked there; the merged Survival (hearts and points in one mode, Skip, healing every ten rounds) has only been built, not played (2026-11-17) |
 | `addonstore` | yes | installed, updated and removed addons on a device (owner, 2026-11-16); its self-update is the same rename path |
+| `files` | no | the firmware's file manager with playback added; built, not yet checked on a device |
 
 A plain `make` builds all of them, and that is deliberate: a developer's machine
 is where the unverified ones are supposed to be tried. A tag cannot smuggle one
@@ -1084,6 +1105,46 @@ The move was mechanical, with two things worth knowing:
   reads it through `flappybird_assets_dir()`, set from `host->dir` in `init()`;
   the resource tree in the image is only the fallback for a card that carries
   `addon.so` and nothing else.
+
+### files
+
+`files/` – the player's own file manager, off the card. The page in the
+firmware is `src/gui/library/filespage.c` and the two pages it opens into
+(`imageview.c`, `textview.c`); the addon is a copy of all three with one
+behaviour added: a tap on a track starts it.
+
+The firmware keeps its File explorer tile for now, so the two tiles coexist;
+the addon asks for `order: 4` on More, the place right after it.
+
+What the copy changed:
+
+- the three screens are created in `init()` and registered with
+  `sonix_addon_own_screen()` instead of `gui_init()`, at the player's `cfg`;
+- a tap on a file whose extension is in `EXT_AUDIO`/`EXT_AUDIOBOOK` calls
+  `player_play_file()` and then `switch_screen(player_screen)` — the music
+  browser's own path, so the queue is the folder and next/previous walk it;
+- `files_page_shutdown()` / `files_image_shutdown()` / `files_text_shutdown()` are
+  the stop half: the copy/move worker is asked to abandon the job between
+  chunks and given two seconds, the picture decoder five, and neither posts to
+  the interface after the flag is up. A worker that does not make it keeps the
+  library mapped (`stop()` returns false) instead of jumping into unmapped
+  code; the shell deletes the screens either way, which is why the flag has to
+  come before the last post and not merely before `return`.
+
+The page's entry points are prefixed `files_` (`files_page_init`,
+`files_image_open`, `files_text_open`, the three `*_screen` pointers). That is
+not style: the simulator links the player with `-rdynamic`, so the player's own
+`filespage_init`, `imageview_open` and `filespage_screen` are in the global
+dynamic scope and the addon's references bind to them instead of to its copies
+— the addon then runs the firmware's page, with no audio branch and no stop
+half, and looks fine until a track is tapped. On the device the player exports
+only `exports.list` and that collision cannot happen, but the names are why a
+host test means anything at all.
+
+No settings are kept and nothing is written outside the user's own actions.
+Copying and deleting on the card are the page's own loops, unpaced: they are
+what the user asked for at that moment, not a background download (see "The
+card is the slowest thing in the player").
 
 ### zvuk
 
@@ -1480,7 +1541,11 @@ rather than open empty pages.
 pinned instance in `Addons/piped/settings.ini` (`common/store`), probes with
 `/config`, fails over on every call, and remembers 404 and 500 separately: "the
 video is gone", "YouTube blocked the instance" and "nothing answered" are three
-different sentences.
+different sentences. The addresses the user types on the Instance page are kept
+in the same file as `saved_1..saved_8` and listed above the built-in ones; a
+hold on such a row opens a pop-over with Forget, and forgetting the pinned one
+returns the addon to automatic. They are the user's own servers, so they never
+join the automatic failover — only the picked one is tried.
 
 **Playback** goes through the queue, like Zvuk's: a track is one more `/streams`
 call and a download into `<card>/Addons/piped/cache/<videoId>.mp4`, announced

@@ -876,3 +876,264 @@ ever counted (fixed 2026-11-18, "сердечки не восстанавлив�
   (`slot_files_current()`): replacing a file under `assets/` changes nothing
   until the `.so` is pushed again or the player restarts, because the sprite is
   decoded once in `init()`.
+
+## files: the firmware's file manager as an addon (2026-11-26)
+
+- `files/` is a copy of `src/gui/library/{filespage,imageview,textview}.*` with
+  one addition: a tap on `EXT_AUDIO`/`EXT_AUDIOBOOK` does
+  `player_play_file(path); switch_screen(player_screen)` — the music browser's
+  own path, so the queue is the folder. The firmware's tile stays; the addon
+  asks for `order: 4` on More, right after it. Not in `RELEASE_ADDONS` until a
+  device run.
+- Entry points are renamed (`files_page_init`, `files_image_open`,
+  `files_text_open`, `files_*_screen`) because the **host** player is linked
+  `-rdynamic`; with the original names the addon binds to the player's copies
+  and silently runs the firmware page (no audio branch, no stop half). The
+  device player exports only `exports.list`, so it cannot happen there — but a
+  host test only means something with the new names.
+- The stop half: copy/move worker is cancellable between 64 KB chunks and posts
+  nothing once `filespage_shutdown()` sets the flag; the picture decoder gets
+  five seconds, the copy two. Both return false through `stop()` when they do
+  not make it — the shell deletes the screens either way, so the flag must come
+  before the last `gui_post`, not just before `return`. Popover and confirm are
+  closed in stop: both hold callbacks into the library.
+- Host run with the simulator: card `/tmp/opencode/sd-files`, language dir is
+  `sonix-packer/assets/BLAZE/usr/resource/sonix/language` (V3ANALOG ships no
+  `language/`, and without `English.ini` the interface shows raw tags). The
+  date/time panel appears on every run because `settimeofday` is EPERM here;
+  drag up and Confirm (160 437).
+- Verified on the host: tile on More, page, picture viewer, text viewer, and a
+  tap on `track.ogg` reaching Now Playing (`audio: play requested`). Sound
+  cannot be checked there (no ALSA); copy/move/delete cannot either, the
+  simulator card is reported read-only.
+- Metadata on Now Playing comes from the file's own tags (`metadata_read()` in
+  `device_state.c`), not from `library.db`, so a tap in the addon shows tags for
+  any file on the card even outside the scanned folders. An untagged file (the
+  first test was `sfx_wing.ogg`) falls back to the file name and shows no
+  artist: `tagged.ogg` with title/artist tags proves the path.
+
+## Survey of the sonix firmware forks: what to take into addons (2026-12-06)
+
+Same tree as ours (`sonix-player/src/...`), the HiBy R1/R3 Pro II players:
+`Tartarus6/sonix-player` is the **upstream baseline** (nothing to take from it --
+its features reach us by backporting the player, not as addons). Live forks with
+their own work:
+
+- `hkhrithik007/Rage-os` -- the `sx` UI redesign (`gui/shell/sx_*`), **iPod
+  mode** (`gui/nowplaying/ipodmode.c`, a full iPad-classic skin: 300 px click
+  wheel, LCD panel, coverflow, menu), **ListenBrainz** scrobbling,
+  `nowplaying/visualiser.*` + `system/audio/visualiser_audio.*`,
+  `library/statspage*` listening stats, `nowplaying/{ipodmode,queueundo,
+  npicons,btline,historypage}`, `net/{crypto,openssl_runtime}`.
+- `josephmalam/sonix-visualiser` (fork of Tartarus6) -- **3D radio globe**
+  (`gui/streaming/{globe,radio_globe}.c`, `globe_mesh.h`, `radio_geodata.h`:
+  stations by country on a sphere), visualiser, `shell/{stopwatch,tileorder}`,
+  `system/image/webp_signature.h`, stats.
+- `bidhata/bidhata-sonix-h1` (R1+R3 II) -- **video player**
+  (`system/video/*` + `gui/video/*`: own thread, RGB565 frames via `gui_post`,
+  the gravity/gearboy pattern; device-measured MPEG-4 800x450@30fps, H.264 only
+  ~480x270), **VU meter / spectrum** (`gui/nowplaying/vumeter.*` +
+  `system/audio/levelmeter.*`, needs the player to export a level tap),
+  **games `hopper` and `tower`** (`gui/hopper`, `gui/tower`, + `gamesound`),
+  **SACD-ISO/DST (DSD)** (`decode/sacd_iso`, `dst_decoder` -- core, not addon),
+  device tools `cardtest`/`fatcheck`/`usbwake`, accent/card settings pages.
+
+Not the player: `carmine-bin/tempotec-v3-blaze-mod` (LDAC receiver + HiBy UI for
+the **stock** Blaze firmware, binary patches), `Givemegitpls/Tempotec-V3` (RE
+toolkit), `mykbas/tempotec-v1-mod` (docs only), `hiby-modding/hiby-custom-kernel`.
+
+**Rule from the owner (2026-12-06): when a feature is taken from a fork into an
+addon, credit the source in the addon's own README.txt and in the place the
+project documents it (docs/ADDONS.md / README).** The owner's picks to start
+with: **iPod mode**, the **games**, the **video player** (the 3D globe only if
+it reads well once drawn; ListenBrainz was not chosen over these).
+
+## Blaze upstream is not this fork's tree (2026-11-26)
+
+`carmine-bin/sonix-player-tempotec-v3-blaze`, branch `blaze-port`, HEAD
+`e231939` (19.11.2026, "1.3.0.7-blaze"). It has **no addon system**
+(`dlopen` is only in TLS/decoders), keeps services and games compiled in, and
+scales the interface at run time (`ui_px`, model table keyed on device-name).
+This fork's merge base with it is `aea4ce3` (16.09.2026); ~487 commits are
+reachable only from blaze, and `git diff --stat <fork> blaze-port -- sonix-player/src`
+is 372 files / +66k / -180k, the removals being the services and games this fork
+moved into addons. Do not assume a `BOARD=` branch is enough to put the addon
+loader on current blaze. The local submodule checkout is `a4807a0` (15.11) while
+its `origin/main` is `9b3d2d8` (24.11) -- fetch before reading "current" state.
+
+## Cassette: the label's tape never winds (2026-12-01)
+
+`cassette/cpage.c` computes the remaining-tape fraction in `poll_cb()` and then
+throws it away (`(void)left;`) — `anim_cb()` only turns the two hub sprites. The
+wound packs are baked into the static `assets/overlay.png`, so the README's
+"the wound tape moves from one hub to the other" is not implemented; only the
+hubs turn. A Cassette that does wind is `josephmalam/sonix-visualiser`
+(`cassette_wind()`: radius from wound area, `sqrt(core² + progress·tape²)`),
+drawn procedurally rather than from sprites.
+
+## Иконка «Проводника»: какая из двух PNG родная (2026-12-06)
+
+Плитку файлового менеджера в прошивке рисует `icon_menu_file_explorer` —
+это `assets/icons/file-explorer.png` (140x140, `svg_to_lvgl.py:480`, в
+`icons.c` 112 px, в `icons_small.c` 74 px; тайл на странице «Ещё»,
+`morepage.c`, `build_entries()`, метка `file_explorer`). Не путать с
+`assets/icons/explorer.png` — он у плитки `browse` на странице музыки
+(`music.c`, `MUSIC_TILE_BROWSE`). Аддону `files` нужна байтовая копия
+именно `file-explorer.png`: нарисованная `tools/make_icon.py` плитка даёт
+тот же мотив «папка с листом», но другой оттенок и геометрию, и рядом с
+встроенной плиткой видна как чужая.
+
+## Встроенный «Проводник» умеет и картинки, и текст (2026-12-06)
+
+Отличие аддона `files` от встроенной страницы — **только** ветка аудио: тап
+по треку (`player_play_file()` + `switch_screen(player_screen)`). Просмотр
+картинок и текста есть в самой прошивке (`filespage.c`, `textview_open()` /
+`imageview_open()`, коммит `65e0c5a`, 15.10.2026 «…image viewer…»; в
+`origin/main` `9b3d2d8` файл тот же). Не приписывать аддону превью картинок.
+
+## ipod: a page taken from Rage-os (2026-12-06)
+
+`ipod/` is `hkhrithik007/Rage-os` `sonix-player/src/gui/nowplaying/ipodmode.{c,h}`
+(GPL-3.0), ported as a page. `ipod_page_build(cfg)` builds the screen and returns
+it (no `switch_screen`; the shell switches); the menus are reset on every entry in
+`ipod_page_enter()`, called from `LV_EVENT_SCREEN_LOADED`; `ipod_page_stop()`
+deletes the two timers with `power_forget_timer()` + `lv_timer_delete`, releases
+the sleeve and forgets every pointer into the screen. No threads.
+
+Two things the player does not hand an addon, both found by the undefined-symbol
+diff, not by a build failure:
+- `font_ui_20_bold` / `font_ui_24_bold` exist in `fonts.c`/`fonts.h` but are **not**
+  on `exports.list` (only `font_ui_36_bold` bold is). Use `font_ui_20`/`font_ui_24`.
+- `COVERLOADER_IPOD_BASE`/`COUNT` are Rage-os's grown pool (`COVERLOADER_SLOTS`
+  229). This fork keeps 108, so Cover Flow borrows `COVERLOADER_COVERFLOW_BASE`
+  ..+5 (6 slots): the album carousel and this page are never on screen together.
+- The only Rage-os shell coupling is one `sx_mini_hide_on_screen()` call; dropped,
+  the page hides the topbar from SCREEN_LOADED and the LCD tap leaves via
+  `back_btn_cb(NULL)`.
+
+Host run: `make host ADDON_IDS=ipod`, card `/tmp/opencode/sd`. With only this
+addon the tile is on More at (92,399) (last row, first column). On the click
+wheel a drag is a rotation (positive travel scrolls down; the top of the ring is
+MENU, the centre selects, left/right are prev/next, the bottom is play/pause),
+and a tap on the LCD leaves. An empty library shows "No albums"/"No items".
+`pkill -f sonix_player_host` kills the shell running it (the pattern is in argv);
+use `pkill -f '[s]onix_player_host'`.
+
+## piped: современный инстанс отдаёт DASH, а плеер его не играет (2026-12-06)
+
+Проверено на ответах API и на скачанном файле, не по догадкам:
+
+- Современный Piped-бэкенд отдаёт **раздельные** дорожки: непустой
+  `audioStreams` (`audio/mp4`, itag 139/140), видео — только `videoOnly`.
+  Прогрессивного `itag 18` в ответе **нет вовсе**. Прежняя примета «есть
+  itag 18» — про старые сборки; закладываться на неё нельзя.
+- Аудио из `audioStreams` — **фрагментированный MP4**: `ftyp`, маленький
+  `moov` без таблиц сэмплов, `sidx`, дальше пары `moof`/`mdat`. `ffprobe`
+  видит HE-AAC 44.1 кГц, длительность честная.
+- `mp4.c` в плеере понимает только обычный `moov`+`mdat` (`stts/stsz/stco`),
+  поэтому на таком файле пишет `is not an MP4 with audio we know how to play`
+  и `Audio: Failed to open decoder` — очередь встаёт на паузу без ошибки на
+  экране. fMP4 в плеере нет; чтобы piped заиграл на современном инстансе,
+  нужна правка `src/system/decode/mp4.c` (moof/traf/trun), ~250-350 строк.
+- `pgw_track()` берёт первый `audio/mp4` из `audioStreams`, то есть 139
+  (48 кбит), хотя рядом 140 (128 кбит). Правильный выбор — максимальный
+  битрейт среди `audio/mp4`, `itag 18` — только если аудио-дорожек нет.
+- Обложки: прокси инстанса отдаёт **`image/webp`** (`/vi_webp/...`), в том
+  числе на запрос `.jpg`. Плеер декодирует JPEG/PNG/GIF; `LV_USE_LIBWEBP`
+  выключен, libwebp в тулчейне нет. `pplay.c:fetch_cover()` поэтому выбрасывает
+  картинку, и `<id>.jpg` рядом с треком не появляется — на странице
+  воспроизведения обложки нет. Лечится только libwebp в тулчейне + кандидаты
+  в `albumart`/`cover`, либо конвертацией на стороне инстанса.
+- Публичные инстансы: `/healthcheck` жив у единиц, играбельного потока не
+  отдаёт почти никто (bot-check 500, honeypot-текст, мёртвые домены). Аддон
+  вне `RELEASE_ADDONS` и остаётся таковым.
+
+Следствие для аддона: `audioStreams` приоритетнее `itag 18` — это верно; но
+без fMP4 в плеере проигрывание невозможно, поэтому сейчас piped не играет
+никакой современный инстанс, включая self-hosted.
+
+## piped: список сохранённых адресов и 206 в http-слое (2026-12-06)
+
+- В аддоне сделан список адресов: `saved_1..saved_8` в `Addons/piped/settings.ini`
+  (`common/store`), строки на странице Instance выше встроенных, «Forget» по
+  долгому нажатию (popover), снятие выбранного возвращает Automatic.
+  `pgw_pinned()` показывает в подписи главной то, что закреплено, а не только
+  последний ответивший. Закрепление без записи в список при загрузке миграцией
+  переезжает в `saved_N`.
+- Причина «качается, но не играет» на прокси: медиа-прокси отвечает
+  `206 Partial Content` с `Content-Range: bytes 0-...` на весь файл (диапазон
+  зашит в URL, а не в заголовок). `stream_open_once()` в
+  `src/system/net/http.c` пускал только `status == 200`, поэтому
+  `http_stream_open()` возвращал false, `pplay` удалял `.mp4` и `.part` и
+  молчал. Правка (принимать 206, если `Content-Range` начинается с нуля)
+  сделана в дереве плеера и ждёт коммита; на устройстве проверено — файл
+  скачивается.
+- Wi-Fi парковка — не баг: `park_radios_if_idle()` выключает радио только при
+  погашенном экране и когда `wifi_in_use()` ложно. Яндекс держит Wi-Fi через
+  `radio_is_playing()` (играет через `radio_play()`); piped идёт файловой
+  очередью, и его держит `service_owns()` по `owns_paths` из манифеста. Пока
+  трек падал на декодере, «ничего не играет» было правдой, и парковка через
+  60 с срабатывала законно.
+
+## ipod: layout, theme, covers, and how to test covers on the host (2026-12-06)
+
+Owner feedback after the first port: layout had a strip on the right and covers
+were wrong; wants the iPod body gone (wheel only) and the LCD to follow a dark
+theme; and the addon belongs on the Music page.
+
+- **Layout**: Rage-os's `scale_w = min(screen_width, screen_height*480/800)` is
+  288 on the 320x480 panel and left 32 px empty while `lv_pct(100)` used 320. Set
+  `scale_w = screen_width`: the design's content only reaches ~674 of 800 rows,
+  so scaling by width fills the panel and still fits vertically.
+- **Body**: deleted `build_lower_shell`/`shell_shade`/`shell_pixels`/`shell_images`
+  and the `SHELL_*` macros; the wheel sits on the black screen background.
+- **Theme**: the LCD palette comes from `theme_is_dark()` (exported), read in
+  `palette_load()` when the page is built. `"unload": "leave"` rebuilds the page
+  on every entry, so a theme switch is picked up on the next open — no
+  `theme_register_refresh` needed. `[ui] dark_theme` (default **true**) and
+  `[ui] amoled` in `device_config.ini` are the keys the simulator/player read.
+- **Covers**: `player_cover_image()` returns `&current_cover.dsc`, one address for
+  the whole run, so `displayed_art != art` rendered the first sleeve and never
+  changed. `art_fingerprint()` (FNV over w/h/stride + every nth byte) drives the
+  re-render now — same fix as cassette/cpage.c.
+- **Section music**: the manifest's `"section": "music"` is only understood by a
+  player new enough to have `ADDON_SECTION_MUSIC`; the Nov-5 `sonix_player_host`
+  in the submodule rejects it ("section 'music', which does not exist"). The
+  player worktree at `~/Projects/own/tempotec-v3-main-wt/sonix-player` (HEAD
+  9592ff9, Dec 1, its own `sonix_player_host`) understands it — test there.
+
+**Testing covers on the host without a device.** The simulator treats a plain
+`SONIX_SD_ROOT` directory as a read-only card (`mount_is_writable()` probes the
+literal `/mnt/sd_0`) and never scans it. A user namespace fixes that without
+root: `unshare -r -m --propagation private bash -c 'mount -t tmpfs tmpfs /mnt;
+mkdir -p /mnt/sd_0; mount --bind <card> /mnt/sd_0; ...run sonix_player_host with
+SONIX_SD_ROOT=/mnt/sd_0'`. Then the Music page's Scan opens a folder-picker
+dialog (Addons/Music/Screenshots checked) and its own **Scan** button (≈232,354
+on 320x480) starts the scan. Copy a few tracks from `~/TempotecMusic/library`
+into `<card>/Music/`. Cover Flow then shows real sleeves through the same
+coverloader the device uses.
+
+## ipod: Settings (theme override + wheel speed), and the battery (2026-12-06)
+
+Owner wants the theme to be a choice (default = inherit the player, plus explicit
+Dark and Light) in a **separate Settings item**, and wheel sensitivity too.
+
+- `ipod_page_build()` now takes `const sonix_addon_host_t *host` (needs
+  `host->dir`): settings live in `Addons/ipod/settings.ini` via `common/store`
+  (`theme` 0/1/2 = System/Dark/Light, `wheel` 0/1/2 = Slow/Normal/Fast).
+- Main menu has four rows (Music / Now Playing / Cover Flow / Settings). The
+  Settings page is two cycling rows, not three: "Theme: <value>" and
+  "Wheel: <value>"; the wheel's centre tap advances the highlighted row.
+- Wheel speed is a divisor on the detent arc in `wheel_steps()`:
+  `WHEEL_STEP_RADIANS * (1.6 / 1.0 / 0.62)`.
+- **A theme change repaints the page in place.** The screen belongs to the shell,
+  so only its children are rebuilt: `lv_obj_clean(screen)` then `build_lcd()` /
+  `build_wheel()` / `ipod_page_enter()` / reopen Settings. Do it through
+  `gui_post()` — `menu_select()` runs inside the wheel's own event, and deleting
+  the wheel there is a use-after-free. After the rebuild call
+  `topbar_set_hidden(true)` again: the player's status bar comes back otherwise.
+- **Battery**: the owner settled on the fill flush against the inner border
+  (1 px from the outer edge). A child sits in the parent's *content* area (inside
+  the 1 px border), so the fill is `lv_obj_set_pos(fill, 0, 0)`, height
+  `scale(15) - 2`, width `(scale(28) - 2) * percent / 100`. The variants the owner
+  compared and rejected: 2 px (`pos 1,1`, `-4`), and no border / full body.
