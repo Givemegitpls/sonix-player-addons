@@ -52,6 +52,13 @@ static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 static char active[PGW_INSTANCE_MAX];
 static char pinned[PGW_INSTANCE_MAX];
 
+// The addresses the user added, and how many of them there are. Written to
+// settings.ini as saved_1..saved_N, read back in init().
+static char saved[PGW_INSTANCES_MAX][PGW_INSTANCE_MAX];
+static int saved_count;
+
+static bool saved_write(void);
+
 static store_t settings;
 static bool settings_open;
 
@@ -319,6 +326,7 @@ void pgw_init(const char *addon_dir, const char *sd_root) {
 	lock();
 	active[0] = '\0';
 	pinned[0] = '\0';
+	saved_count = 0;
 	settings_open = false;
 	unlock();
 
@@ -332,8 +340,58 @@ void pgw_init(const char *addon_dir, const char *sd_root) {
 	lock();
 	store_init(&settings, path);
 	store_load(&settings);
-	copy_bounded(pinned, sizeof(pinned), store_get(&settings, "instance"));
+
+	// The pin is normalised on the way in for the same reason every address the
+	// page takes is: a hand-written "192.168.1.10:8081" is a host, and the
+	// network layer needs the scheme it implies.
+	char norm[PGW_INSTANCE_MAX];
+	if (normalise(store_get(&settings, "instance"), norm, sizeof(norm))) {
+		copy_bounded(pinned, sizeof(pinned), norm);
+	}
+
+	// saved_1..saved_N, one address per key: a URL has no newline and needs no
+	// quoting, and a key that is missing is simply a shorter list. An address
+	// that no longer normalises (a hand edit, a half-typed line) is dropped
+	// rather than stopping the walk, because dropping the rest of the list over
+	// one bad line is not what the user would expect to find.
+	for (int i = 0; i < PGW_INSTANCES_MAX; i++) {
+		char key[16];
+		snprintf(key, sizeof(key), "saved_%d", i + 1);
+		const char *value = store_get(&settings, key);
+		if (!value[0]) {
+			continue;
+		}
+		char url_norm[PGW_INSTANCE_MAX];
+		if (!normalise(value, url_norm, sizeof(url_norm))) {
+			fprintf(stderr, "piped: %s is not a URL, dropped\n", key);
+			continue;
+		}
+		bool duplicate = false;
+		for (int j = 0; j < saved_count; j++) {
+			duplicate = duplicate || strcmp(saved[j], url_norm) == 0;
+		}
+		if (!duplicate) {
+			copy_bounded(saved[saved_count++], PGW_INSTANCE_MAX, url_norm);
+		}
+	}
 	settings_open = true;
+
+	// A card written before the list existed -- or edited by hand -- can pin an
+	// address that is not in it, and the page would then show the instance in
+	// use as a row nobody wrote. The pin joins the list instead.
+	if (pinned[0] && saved_count < PGW_INSTANCES_MAX) {
+		bool known = false;
+		for (int i = 0; i < saved_count; i++) {
+			known = known || strcmp(saved[i], pinned) == 0;
+		}
+		for (int i = 0; i < BUILT_IN_COUNT; i++) {
+			known = known || strcmp(built_in[i], pinned) == 0;
+		}
+		if (!known) {
+			copy_bounded(saved[saved_count++], PGW_INSTANCE_MAX, pinned);
+			saved_write();
+		}
+	}
 	unlock();
 }
 
@@ -353,6 +411,94 @@ const char *pgw_instance(void) {
 	copy_bounded(out, sizeof(out), active);
 	unlock();
 	return out;
+}
+
+// Same per-thread copy, for the same reason: the page reads this while a worker
+// may be probing, and a pointer into `pinned` itself would change under it.
+const char *pgw_pinned(void) {
+	static _Thread_local char out[PGW_INSTANCE_MAX];
+	lock();
+	copy_bounded(out, sizeof(out), pinned);
+	unlock();
+	return out;
+}
+
+int pgw_saved_count(void) {
+	lock();
+	int n = saved_count;
+	unlock();
+	return n;
+}
+
+const char *pgw_saved_at(int index) {
+	static _Thread_local char out[PGW_INSTANCE_MAX];
+	lock();
+	copy_bounded(out, sizeof(out), index >= 0 && index < saved_count ? saved[index] : "");
+	unlock();
+	return out;
+}
+
+// The list as the file holds it: saved_1..saved_N, with every key past the end
+// removed so a list that got shorter does not leave its old tail behind.
+// Called with the lock held.
+static bool saved_write(void) {
+	if (!settings_open) {
+		return true; // no folder on the card: the list is this run's only
+	}
+	for (int i = 0; i < PGW_INSTANCES_MAX; i++) {
+		char key[16];
+		snprintf(key, sizeof(key), "saved_%d", i + 1);
+		store_set(&settings, key, i < saved_count ? saved[i] : "");
+	}
+	return store_save(&settings);
+}
+
+bool pgw_saved_add(const char *url) {
+	char norm[PGW_INSTANCE_MAX];
+	if (!normalise(url, norm, sizeof(norm))) {
+		return false;
+	}
+	lock();
+	for (int i = 0; i < saved_count; i++) {
+		if (strcmp(saved[i], norm) == 0) {
+			unlock();
+			return true; // already listed, and the file already says so
+		}
+	}
+	if (saved_count >= PGW_INSTANCES_MAX) {
+		unlock();
+		return false;
+	}
+	copy_bounded(saved[saved_count++], PGW_INSTANCE_MAX, norm);
+	bool ok = saved_write();
+	unlock();
+	return ok;
+}
+
+bool pgw_saved_forget(int index) {
+	lock();
+	if (index < 0 || index >= saved_count) {
+		unlock();
+		return false;
+	}
+	bool was_pinned = strcmp(saved[index], pinned) == 0;
+	for (int i = index; i + 1 < saved_count; i++) {
+		memcpy(saved[i], saved[i + 1], PGW_INSTANCE_MAX);
+	}
+	saved[--saved_count][0] = '\0';
+	if (was_pinned) {
+		// The card cannot stay pinned to an address the list no longer shows:
+		// back to automatic, and the next request probes instead of trusting
+		// an instance that is no longer a candidate.
+		pinned[0] = '\0';
+		active[0] = '\0';
+		if (settings_open) {
+			store_set(&settings, "instance", "");
+		}
+	}
+	bool ok = saved_write();
+	unlock();
+	return ok;
 }
 
 bool pgw_set_instance(const char *url) {

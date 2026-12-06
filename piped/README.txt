@@ -9,8 +9,10 @@ INSTANCES
   The player cannot reach YouTube itself, so the addon goes through a Piped
   instance: a public relay that fetches from YouTube and passes the audio on.
   Two are built in. The Instance row marks the one in use; Automatic takes the
-  first that answers, Add your own... takes any Piped API address, Test
-  connection says what the current one replies.
+  first that answers, Add your own... takes any Piped API address and keeps it
+  in the list this page shows, Test connection says what the current one
+  replies. Holding a row you added opens Forget: the address leaves the list,
+  and if it was the one in use the addon goes back to Automatic.
 
   The one maintained list of public instances is in the Piped project's
   documentation: github.com/TeamPiped/documentation,
@@ -25,7 +27,8 @@ INSTANCES
   another instance is the remedy until it passes.
 
 FILES
-  Addons/piped/settings.ini   the pinned instance, empty = automatic
+  Addons/piped/settings.ini   the instance in use and the addresses added on
+                              the page, empty = automatic
   Addons/piped/cache/         downloaded tracks, their tags and covers
 
 FULL INSTRUCTIONS
@@ -42,8 +45,10 @@ Piped - аддон для Sonix Player (TempoTec V3 Analog)
   Плеер до самого YouTube не достаёт, поэтому аддон работает через инстанс
   Piped - публичный посредник, который обращается к YouTube и отдаёт звук. Два
   встроены. Строка Instance отмечает используемый; Automatic берёт первый
-  ответивший, Add your own... принимает любой адрес Piped API, Test connection
-  показывает ответ текущего.
+  ответивший, Add your own... принимает любой адрес Piped API и оставляет его в
+  списке на этой странице, Test connection показывает ответ текущего. Удержание
+  на добавленной строке открывает Forget: адрес уходит из списка, а если он был
+  выбран, аддон возвращается к Automatic.
 
   Единственный поддерживаемый список публичных инстансов - в документации
   проекта Piped: github.com/TeamPiped/documentation,
@@ -58,7 +63,8 @@ Piped - аддон для Sonix Player (TempoTec V3 Analog)
   другой инстанс, пока блокировка не снимется.
 
 ФАЙЛЫ
-  Addons/piped/settings.ini   выбранный инстанс, пусто = автоматически
+  Addons/piped/settings.ini   используемый инстанс и добавленные на странице
+                              адреса, пусто = автоматически
   Addons/piped/cache/         скачанные треки, их теги и обложки
 
 ПОДРОБНАЯ ИНСТРУКЦИЯ

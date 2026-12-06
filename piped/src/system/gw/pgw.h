@@ -88,6 +88,28 @@ void pgw_forget(void);
 // The instance in use, "" when none has been probed successfully yet.
 const char *pgw_instance(void);
 
+// The instance the settings pin, "" when the addon is on automatic. The page
+// needs it to show the user their own instance: it is not in the built-in list,
+// and a row for it is the only way it is visible at all.
+const char *pgw_pinned(void);
+
+// The addresses the user typed, in the order they were added, capped at
+// PGW_INSTANCES_MAX and kept as `saved_N` in settings.ini. They are the user's
+// own servers, not public ones: they never join the automatic failover, they
+// are what the settings page lists, and picking one pins it.
+int pgw_saved_count(void);
+const char *pgw_saved_at(int index); // "" out of range; a per-thread copy
+
+// Adds `url` to the saved list (scheme optional, trailing slash ignored).
+// False when the address is not one this addon can use or the list is full;
+// an address already in the list is not an error and is not added twice.
+bool pgw_saved_add(const char *url);
+
+// Drops one saved address and rewrites the file. Forgetting the address the
+// card is pinned to leaves the addon on automatic, so the settings can never
+// point at a server the list no longer shows.
+bool pgw_saved_forget(int index);
+
 // Pins the instance to `url` (scheme optional, trailing slash ignored) and
 // saves it. An empty string means "any of the built-in ones", which is what a
 // fresh install is.

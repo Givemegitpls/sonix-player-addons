@@ -23,6 +23,7 @@
 #include "src/addon/addon.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/popover.h"
 #include "src/gui/shell/scale.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -55,12 +56,24 @@ static lv_obj_t *settings_list;
 static lv_obj_t *custom_screen;
 static lv_obj_t *custom_field;
 
+// The pinned instance's URL as the list row holds it: settingsrow_add takes the
+// pointer it is given and keeps it, and pgw_saved_at()'s buffer is only good
+// until the next call, so each row gets its own copy down here.
+static char saved_rows[PGW_INSTANCES_MAX][PGW_INSTANCE_MAX];
+
+// The saved row a long press is about, and the click LVGL sends after the finger
+// comes up: a hold that opens the menu must not also pick the address.
+static int forget_index;
+static bool swallow_click;
+
 static pgw_item_t *items;
 static int items_count;
 
 static void play_cb(lv_event_t *e);
 static void search_loaded_cb(lv_event_t *e);
 static void display_instance(char *out, size_t size);
+static void build_instance_rows(void);
+static void refresh_instance_value(void);
 
 // --- the worker ------------------------------------------------------------
 //
@@ -277,14 +290,27 @@ static lv_obj_t *scrolling_body(lv_obj_t *screen, gui_config_t *cfg) {
 // What fits in the right half of a row. A full URL does not: "Instance" and
 // "https://api.piped.private.coffee" run into each other, which the row pays
 // no attention to (settingsrow_add leaves the width to the name).
+//
+// The row shows the setting, so the pinned instance comes first; when the card
+// is on automatic there is nothing pinned and the host that answered last is
+// what the user is talking to, which is worth the same row.
+// The host part of an address, which is what a row's left half can name: the
+// scheme is the same for every entry and the row has no width for it.
+static const char *host_of(const char *url) {
+	const char *host = strstr(url, "//");
+	return host ? host + 2 : url;
+}
+
 static void display_instance(char *out, size_t size) {
-	const char *url = pgw_instance();
-	if (!url || !url[0]) {
+	const char *url = pgw_pinned();
+	if (!url[0]) {
+		url = pgw_instance();
+	}
+	if (!url[0]) {
 		snprintf(out, size, "auto");
 		return;
 	}
-	const char *host = strstr(url, "//");
-	host = host ? host + 2 : url;
+	const char *host = host_of(url);
 	size_t len = strlen(host);
 	if (len <= 18) {
 		snprintf(out, size, "%s", host);
@@ -301,8 +327,18 @@ static void open_search_cb(lv_event_t *e) {
 
 static void open_custom_cb(lv_event_t *e) {
 	(void)e;
-	lv_textarea_set_text(custom_field, pgw_instance());
+	const char *url = pgw_pinned();
+	lv_textarea_set_text(custom_field, url[0] ? url : "");
 	switch_screen(custom_screen);
+}
+
+static void refresh_instance_value(void) {
+	if (!instance_value) {
+		return;
+	}
+	char shown[32];
+	display_instance(shown, sizeof(shown));
+	lv_label_set_text(instance_value, shown);
 }
 
 static void custom_accept_cb(lv_event_t *e) {
@@ -312,11 +348,12 @@ static void custom_accept_cb(lv_event_t *e) {
 		toast_error("That is not a URL this addon can use");
 		return;
 	}
-	if (instance_value) {
-		char shown[32];
-		display_instance(shown, sizeof(shown));
-		lv_label_set_text(instance_value, shown);
+	// The address is in use either way; the list is what the page shows, so it
+	// keeps it -- and says so when there is no room left.
+	if (url && url[0] && !pgw_saved_add(url)) {
+		toast_error("The saved list is full");
 	}
+	refresh_instance_value();
 	switch_screen(settings_screen);
 }
 
@@ -361,18 +398,44 @@ static void play_cb(lv_event_t *e) {
 }
 
 static void instance_row_cb(lv_event_t *e) {
+	if (swallow_click) {
+		// The finger that held a saved row long enough to open the menu still
+		// sends a click when it comes up.
+		swallow_click = false;
+		return;
+	}
 	const char *url = lv_event_get_user_data(e);
 	pgw_set_instance(url ? url : "");
-	if (instance_value) {
-		char shown[32];
-		display_instance(shown, sizeof(shown));
-		lv_label_set_text(instance_value, shown);
-	}
+	refresh_instance_value();
 	switch_screen(p_screen);
 }
 
-static void settings_loaded_cb(lv_event_t *e) {
-	(void)e;
+// The one action on a saved address: take it out of the list. Shown as a
+// pop-over rather than done on the hold itself, because a list that drops an
+// entry on a long touch is a list that loses the entry the user meant to pick.
+static void forget_action(void *user) {
+	(void)user;
+	if (pgw_saved_forget(forget_index)) {
+		toast_plain("Instance forgotten");
+	}
+	build_instance_rows();
+	refresh_instance_value();
+}
+
+static void saved_long_pressed_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	forget_index = (int)(intptr_t)lv_event_get_user_data(e);
+	swallow_click = true;
+	static const popover_item_t items[] = {{"Forget", forget_action, NULL, false}};
+	popover_show(lv_event_get_current_target(e), items, 1);
+}
+
+// The page's rows, rebuilt whenever the list or the pin changes: the two ways
+// out of the list first, then the addresses the user added, then the built-in
+// ones this addon knows about.
+static void build_instance_rows(void) {
 	if (!settings_list) {
 		return;
 	}
@@ -381,14 +444,30 @@ static void settings_loaded_cb(lv_event_t *e) {
 	settingsrow_action(settings_list, "Automatic (first that answers)", instance_row_cb, NULL);
 	settingsrow_action(settings_list, "Add your own...", open_custom_cb, NULL);
 
-	const char *active = pgw_instance();
+	// What the page marks as "in use": the pin when there is one, and the host
+	// that answered last when the card is on automatic.
+	const char *pinned = pgw_pinned();
+	const char *in_use = pinned[0] ? pinned : pgw_instance();
+
+	int saved_n = pgw_saved_count();
+	for (int i = 0; i < saved_n && i < PGW_INSTANCES_MAX; i++) {
+		snprintf(saved_rows[i], sizeof(saved_rows[i]), "%s", pgw_saved_at(i));
+		lv_obj_t *row = settingsrow_add(settings_list, host_of(saved_rows[i]), &value, instance_row_cb, saved_rows[i]);
+		lv_label_set_text(value, strcmp(in_use, saved_rows[i]) == 0 ? "in use" : "");
+		lv_obj_add_event_cb(row, saved_long_pressed_cb, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
+	}
+
 	for (int i = 0; i < pgw_instance_count(); i++) {
 		const char *url = pgw_instance_at(i);
-		const char *host = strstr(url, "//");
-		host = host ? host + 2 : url;
-		settingsrow_add(settings_list, host, &value, instance_row_cb, (void *)url);
-		lv_label_set_text(value, active[0] && strcmp(active, url) == 0 ? "in use" : "");
+		settingsrow_add(settings_list, host_of(url), &value, instance_row_cb, (void *)url);
+		lv_label_set_text(value, strcmp(in_use, url) == 0 ? "in use" : "");
 	}
+}
+
+static void settings_loaded_cb(lv_event_t *e) {
+	(void)e;
+	swallow_click = false;
+	build_instance_rows();
 }
 
 static void main_loaded_cb(lv_event_t *e) {
