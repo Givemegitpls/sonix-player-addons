@@ -877,41 +877,6 @@ ever counted (fixed 2026-11-18, "сердечки не восстанавлив�
   until the `.so` is pushed again or the player restarts, because the sprite is
   decoded once in `init()`.
 
-## files: the firmware's file manager as an addon (2026-11-26)
-
-- `files/` is a copy of `src/gui/library/{filespage,imageview,textview}.*` with
-  one addition: a tap on `EXT_AUDIO`/`EXT_AUDIOBOOK` does
-  `player_play_file(path); switch_screen(player_screen)` — the music browser's
-  own path, so the queue is the folder. The firmware's tile stays; the addon
-  asks for `order: 4` on More, right after it. Not in `RELEASE_ADDONS` until a
-  device run.
-- Entry points are renamed (`files_page_init`, `files_image_open`,
-  `files_text_open`, `files_*_screen`) because the **host** player is linked
-  `-rdynamic`; with the original names the addon binds to the player's copies
-  and silently runs the firmware page (no audio branch, no stop half). The
-  device player exports only `exports.list`, so it cannot happen there — but a
-  host test only means something with the new names.
-- The stop half: copy/move worker is cancellable between 64 KB chunks and posts
-  nothing once `filespage_shutdown()` sets the flag; the picture decoder gets
-  five seconds, the copy two. Both return false through `stop()` when they do
-  not make it — the shell deletes the screens either way, so the flag must come
-  before the last `gui_post`, not just before `return`. Popover and confirm are
-  closed in stop: both hold callbacks into the library.
-- Host run with the simulator: card `/tmp/opencode/sd-files`, language dir is
-  `sonix-packer/assets/BLAZE/usr/resource/sonix/language` (V3ANALOG ships no
-  `language/`, and without `English.ini` the interface shows raw tags). The
-  date/time panel appears on every run because `settimeofday` is EPERM here;
-  drag up and Confirm (160 437).
-- Verified on the host: tile on More, page, picture viewer, text viewer, and a
-  tap on `track.ogg` reaching Now Playing (`audio: play requested`). Sound
-  cannot be checked there (no ALSA); copy/move/delete cannot either, the
-  simulator card is reported read-only.
-- Metadata on Now Playing comes from the file's own tags (`metadata_read()` in
-  `device_state.c`), not from `library.db`, so a tap in the addon shows tags for
-  any file on the card even outside the scanned folders. An untagged file (the
-  first test was `sfx_wing.ogg`) falls back to the file name and shows no
-  artist: `tagged.ogg` with title/artist tags proves the path.
-
 ## Survey of the sonix firmware forks: what to take into addons (2026-12-06)
 
 Same tree as ours (`sonix-player/src/...`), the HiBy R1/R3 Pro II players:
@@ -978,18 +943,17 @@ drawn procedurally rather than from sprites.
 `icons.c` 112 px, в `icons_small.c` 74 px; тайл на странице «Ещё»,
 `morepage.c`, `build_entries()`, метка `file_explorer`). Не путать с
 `assets/icons/explorer.png` — он у плитки `browse` на странице музыки
-(`music.c`, `MUSIC_TILE_BROWSE`). Аддону `files` нужна байтовая копия
-именно `file-explorer.png`: нарисованная `tools/make_icon.py` плитка даёт
-тот же мотив «папка с листом», но другой оттенок и геометрию, и рядом с
-встроенной плиткой видна как чужая.
+(`music.c`, `MUSIC_TILE_BROWSE`). Если рисовать свою плитку того же мотива,
+`tools/make_icon.py` даёт тот же «папку с листом», но другой оттенок и
+геометрию, и рядом со встроенной она видна как чужая; для точного совпадения
+нужна байтовая копия `file-explorer.png`.
 
 ## Встроенный «Проводник» умеет и картинки, и текст (2026-12-06)
 
-Отличие аддона `files` от встроенной страницы — **только** ветка аудио: тап
-по треку (`player_play_file()` + `switch_screen(player_screen)`). Просмотр
-картинок и текста есть в самой прошивке (`filespage.c`, `textview_open()` /
-`imageview_open()`, коммит `65e0c5a`, 15.10.2026 «…image viewer…»; в
-`origin/main` `9b3d2d8` файл тот же). Не приписывать аддону превью картинок.
+Встроенная страница «Проводник» сама умеет и картинки, и текст
+(`filespage.c`, `textview_open()` / `imageview_open()`, коммит `65e0c5a`,
+15.10.2026 «…image viewer…»; в `origin/main` `9b3d2d8` файл тот же). Ветки
+«тап по треку → play» в ней нет.
 
 ## ipod: a page taken from Rage-os (2026-12-06)
 

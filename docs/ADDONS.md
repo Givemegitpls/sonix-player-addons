@@ -844,7 +844,6 @@ place to find out. This is the state behind the list:
 | `cassette` | yes | a decorative page: it has run on a device, and what it adds to a build is a small `.so` and its sprites |
 | `quiz` | yes | played on a device (owner, 2026-11-16/17): the artist difficulty, the library's own separator settings and the back guard were checked there; the merged Survival (hearts and points in one mode, Skip, healing every ten rounds) has only been built, not played (2026-11-17) |
 | `addonstore` | yes | installed, updated and removed addons on a device (owner, 2026-11-16); its self-update is the same rename path |
-| `files` | no | the firmware's file manager with playback added; built, not yet checked on a device |
 
 A plain `make` builds all of them, and that is deliberate: a developer's machine
 is where the unverified ones are supposed to be tried. A tag cannot smuggle one
@@ -1105,46 +1104,6 @@ The move was mechanical, with two things worth knowing:
   reads it through `flappybird_assets_dir()`, set from `host->dir` in `init()`;
   the resource tree in the image is only the fallback for a card that carries
   `addon.so` and nothing else.
-
-### files
-
-`files/` – the player's own file manager, off the card. The page in the
-firmware is `src/gui/library/filespage.c` and the two pages it opens into
-(`imageview.c`, `textview.c`); the addon is a copy of all three with one
-behaviour added: a tap on a track starts it.
-
-The firmware keeps its File explorer tile for now, so the two tiles coexist;
-the addon asks for `order: 4` on More, the place right after it.
-
-What the copy changed:
-
-- the three screens are created in `init()` and registered with
-  `sonix_addon_own_screen()` instead of `gui_init()`, at the player's `cfg`;
-- a tap on a file whose extension is in `EXT_AUDIO`/`EXT_AUDIOBOOK` calls
-  `player_play_file()` and then `switch_screen(player_screen)` — the music
-  browser's own path, so the queue is the folder and next/previous walk it;
-- `files_page_shutdown()` / `files_image_shutdown()` / `files_text_shutdown()` are
-  the stop half: the copy/move worker is asked to abandon the job between
-  chunks and given two seconds, the picture decoder five, and neither posts to
-  the interface after the flag is up. A worker that does not make it keeps the
-  library mapped (`stop()` returns false) instead of jumping into unmapped
-  code; the shell deletes the screens either way, which is why the flag has to
-  come before the last post and not merely before `return`.
-
-The page's entry points are prefixed `files_` (`files_page_init`,
-`files_image_open`, `files_text_open`, the three `*_screen` pointers). That is
-not style: the simulator links the player with `-rdynamic`, so the player's own
-`filespage_init`, `imageview_open` and `filespage_screen` are in the global
-dynamic scope and the addon's references bind to them instead of to its copies
-— the addon then runs the firmware's page, with no audio branch and no stop
-half, and looks fine until a track is tapped. On the device the player exports
-only `exports.list` and that collision cannot happen, but the names are why a
-host test means anything at all.
-
-No settings are kept and nothing is written outside the user's own actions.
-Copying and deleting on the card are the page's own loops, unpaced: they are
-what the user asked for at that moment, not a background download (see "The
-card is the slowest thing in the player").
 
 ### zvuk
 
