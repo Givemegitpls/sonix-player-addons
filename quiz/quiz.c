@@ -3024,7 +3024,7 @@ static void timed_lives_cb(lv_event_t *e) {
 
 static void reveal_toggle_cb(lv_event_t *e) {
 	cfg.reveal_on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
-	settingsrow_toggle_slider_expanded(reveal_card, cfg.reveal_on);
+	settingsrow_toggle_expanded(reveal_card, cfg.reveal_on);
 	cfg_save();
 }
 
@@ -3305,7 +3305,7 @@ static void build_settings(void) {
 	}
 	lv_slider_set_value(reveal_slider, nearest_index(REVEAL_SECS, REVEAL_N, cfg.reveal_sec), LV_ANIM_OFF);
 	set_sec_label(reveal_val, cfg.reveal_sec);
-	settingsrow_toggle_slider_expanded(reveal_card, cfg.reveal_on);
+	settingsrow_toggle_expanded(reveal_card, cfg.reveal_on);
 
 	refresh_ask_pills();
 	refresh_play_pills();

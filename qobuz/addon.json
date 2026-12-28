@@ -1,10 +1,10 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Qobuz",
   "titles": { "Russian": "Qobuz", "Italiano": "Qobuz" },
   "section": "streaming",
   "order": 2,
-  "version": "0.1",
+  "version": "0.2",
   "icon": "icon.png",
   "service": true,
   "owns_paths": ["Addons/qobuz/cache/"],

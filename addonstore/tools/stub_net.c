@@ -132,9 +132,9 @@ const char *http_last_error(void) {
 	return NULL;
 }
 
-bool http_stream_open(http_stream_t *st, const char *url, int timeout_secs) {
+bool http_stream_open(http_stream_t *st, const char *url, const http_stream_opts_t *opts) {
 	(void)url;
-	(void)timeout_secs;
+	(void)opts;
 	int fd = open(zip_path(), O_RDONLY);
 	if (fd < 0) {
 		return false;

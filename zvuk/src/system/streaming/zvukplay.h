@@ -48,6 +48,11 @@ void zvukplay_signed_out(void);
 
 bool zvukplay_prepare_track(const char *path);
 
+// Whether a fetch, metadata lookup or audio download is in flight or wanted:
+// the page defers row/list covers while it is true, so no cover is fetched
+// alongside the audio stream.
+bool zvukplay_network_busy(void);
+
 // Memory-only display metadata from the loaded queue page.
 bool zvukplay_peek_metadata(const char *path, song_metadata_t *out);
 

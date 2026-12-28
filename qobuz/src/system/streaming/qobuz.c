@@ -62,8 +62,14 @@ static bool session_not_kept;
 static void qobuz_load_keys(void);
 static bool qobuz_ensure_keys(bool force);
 static bool request_file_url(long track_id, int want_format, char *url_out, size_t url_size, char *mime,
-							 size_t mime_size, int *format_out, bool *signature_refused);
+							 size_t mime_size, int *format_out, bool *signature_refused, bool *preview, bool *answered);
 static int format_id = QOBUZ_FORMAT_HIRES192;
+// The quality the service has actually agreed to in this session: starts as
+// the configured one and drops only when a higher format comes back as a
+// 30-second preview (not covered by the subscription).
+static int active_format_id = QOBUZ_FORMAT_HIRES192;
+// The current application secret passed a real (non-preview) stream test.
+static bool keys_verified;
 
 // Per-thread like http_last_error(), and for the same reason: more than one
 // worker can have a request in flight, and they must not overwrite each other's
@@ -72,7 +78,7 @@ static __thread char last_error[256];
 
 const char *qobuz_last_error(void) { return last_error; }
 
-const char *qobuz_expected_mime(void) { return format_id == QOBUZ_FORMAT_MP3 ? "audio/mpeg" : "audio/flac"; }
+const char *qobuz_expected_mime(void) { return active_format_id == QOBUZ_FORMAT_MP3 ? "audio/mpeg" : "audio/flac"; }
 
 static void set_error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
@@ -296,6 +302,8 @@ void qobuz_init(void) {
 		format_id != QOBUZ_FORMAT_HIRES192) {
 		format_id = QOBUZ_FORMAT_HIRES192;
 	}
+	active_format_id = format_id;
+	keys_verified = false;
 
 	printf("qobuz: %s, %s\n", qobuz_configured() ? "configured" : "no application keys",
 		   auth_token[0] ? "session on the card" : "no session");
@@ -332,6 +340,8 @@ void qobuz_forget(void) {
 	creds_at = 0;
 	creds_by_user = false;
 	creds_fetching = false;
+	keys_verified = false;
+	active_format_id = format_id;
 	session_unchecked = false;
 	session_not_kept = false;
 	last_error[0] = '\0';
@@ -350,6 +360,7 @@ static void qobuz_load_keys(void) {
 	snprintf(app_secret, sizeof(app_secret), "%s", secret);
 	creds_by_user = by_user;
 	creds_at = at;
+	keys_verified = false;
 }
 
 // True while the pair can be used without asking Qobuz again.
@@ -378,8 +389,14 @@ static bool secret_works(const char *secret) {
 	char url[1024];
 	char mime[64];
 	bool refused = false;
-	bool ok = request_file_url(5966783, QOBUZ_FORMAT_MP3, url, sizeof(url), mime, sizeof(mime), NULL, &refused);
-	bool accepted = ok || !refused;
+	bool preview = false;
+	bool answered = false;
+	request_file_url(5966783, QOBUZ_FORMAT_MP3, url, sizeof(url), mime, sizeof(mime), NULL, &refused, &preview,
+					 &answered);
+	// The signature is accepted when the API answered without complaining
+	// about it: a preview URL or "not streamable" still prove the secret is
+	// right for signing. A refusal or a network failure proves nothing.
+	bool accepted = answered && !refused;
 
 	snprintf(app_secret, sizeof(app_secret), "%s", saved);
 	return accepted;
@@ -416,25 +433,39 @@ static bool qobuz_ensure_keys(bool force) {
 		return app_id[0] && app_secret[0];
 	}
 
+	char previous_secret[sizeof(app_secret)];
+	snprintf(previous_secret, sizeof(previous_secret), "%s", app_secret);
+	bool had_previous = previous_secret[0] != '\0';
+
 	snprintf(app_id, sizeof(app_id), "%s", keys.app_id);
 	app_secret[0] = '\0';
+	bool validated = false;
 	for (int i = 0; i < keys.count; i++) {
 		if (!auth_token[0] || secret_works(keys.secrets[i])) {
 			snprintf(app_secret, sizeof(app_secret), "%s", keys.secrets[i]);
+			validated = auth_token[0] != '\0';
 			break;
 		}
+		fprintf(stderr, "qobuz: candidate %d/%d rejected: %s\n", i + 1, keys.count, last_error);
 	}
-	if (!app_secret[0] && keys.count > 0) {
-		// No token to check with: the first is used and a refusal is caught by
-		// qobuz_track_url, which asks again when it happens.
-		snprintf(app_secret, sizeof(app_secret), "%s", keys.secrets[0]);
+	if (!app_secret[0]) {
+		if (had_previous) {
+			// Nothing was proved: keep the pair that was on the card rather
+			// than poisoning settings.ini with an unverified candidate.
+			snprintf(app_secret, sizeof(app_secret), "%s", previous_secret);
+		} else if (keys.count > 0) {
+			snprintf(app_secret, sizeof(app_secret), "%s", keys.secrets[0]);
+		}
 	}
+	keys_verified = validated;
 
-	creds_by_user = false;
-	creds_at = (long)time(NULL);
-	qobuzconf_save_creds(app_id, app_secret, creds_at, false);
-	printf("qobuz: %d candidate secret(s), using the %s one\n", keys.count,
-		   app_secret[0] ? "first accepted" : "none");
+	if (validated || !had_previous) {
+		creds_by_user = false;
+		creds_at = (long)time(NULL);
+		qobuzconf_save_creds(app_id, app_secret, creds_at, false);
+	}
+	printf("qobuz: %d candidate secret(s), %s\n", keys.count,
+		   validated ? "using the accepted one" : (app_secret[0] ? "none validated, keeping the previous" : "none usable"));
 	creds_fetching = false;
 	return app_secret[0] != '\0';
 }
@@ -457,6 +488,7 @@ void qobuz_set_format(int wanted) {
 		return;
 	}
 	format_id = wanted;
+	active_format_id = wanted;
 	config_set_int("qobuz", "format", format_id);
 	config_save();
 }
@@ -1116,8 +1148,17 @@ static void sign_request(const char *object, const char *method, qobuz_param_t *
 // ---------------------------------------------------------------------------
 
 static bool request_file_url(long track_id, int want_format, char *url_out, size_t url_size, char *mime,
-							 size_t mime_size, int *format_out, bool *signature_refused) {
+							 size_t mime_size, int *format_out, bool *signature_refused, bool *preview, bool *answered) {
 	clear_error();
+	if (signature_refused) {
+		*signature_refused = false;
+	}
+	if (preview) {
+		*preview = false;
+	}
+	if (answered) {
+		*answered = false;
+	}
 
 	if (!url_out || url_size == 0) {
 		return false;
@@ -1173,8 +1214,22 @@ static bool request_file_url(long track_id, int want_format, char *url_out, size
 		}
 		return false;
 	}
+	if (answered) {
+		*answered = true;
+	}
 
 	int root = json_root(&doc);
+	if (json_obj_bool(&doc, root, "sample", false)) {
+		int got_format = (int)json_obj_long(&doc, root, "format_id", 0);
+		printf("qobuz: track %ld: Qobuz answered with a 30-second preview (sample, format %d, asked %d)\n",
+			   track_id, got_format, want_format);
+		if (preview) {
+			*preview = true;
+		}
+		set_error("%s", "Qobuz offers only a 30-second preview for this track");
+		api_done(body, &doc);
+		return false;
+	}
 	json_obj_str(&doc, root, "url", url_out, url_size);
 	if (mime && mime_size) {
 		json_obj_str(&doc, root, "mime_type", mime, mime_size);
@@ -1202,23 +1257,88 @@ static bool request_file_url(long track_id, int want_format, char *url_out, size
 // refuses the signature -- the secret rotated, or the cache went stale -- they
 // are taken again and the request repeated once. That is the whole point of not
 // baking them into the image: a rotation costs a fetch, not a firmware update.
+static const int qobuz_format_ladder[] = {QOBUZ_FORMAT_HIRES192, QOBUZ_FORMAT_HIRES96, QOBUZ_FORMAT_CD,
+										  QOBUZ_FORMAT_MP3};
+
+// One pass over the formats the configured quality allows, from the current
+// one down to MP3. A 30-second preview for a higher format is not a refusal:
+// try the next lower one and remember what actually streams.
+static bool track_url_formats(long track_id, char *url_out, size_t url_size, char *mime, size_t mime_size,
+							  int *format_out, bool *refused_out, bool *preview_out) {
+	int start = 0;
+	for (int i = 0; i < (int)(sizeof(qobuz_format_ladder) / sizeof(qobuz_format_ladder[0])); i++) {
+		if (qobuz_format_ladder[i] == active_format_id) {
+			start = i;
+			break;
+		}
+	}
+	bool refused = false;
+	bool preview = false;
+	for (int i = start; i < (int)(sizeof(qobuz_format_ladder) / sizeof(qobuz_format_ladder[0])); i++) {
+		int fmt = qobuz_format_ladder[i];
+		bool r = false;
+		bool p = false;
+		bool answered = false;
+		if (request_file_url(track_id, fmt, url_out, url_size, mime, mime_size, format_out, &r, &p, &answered)) {
+			if (fmt != active_format_id) {
+				printf("qobuz: track %ld: quality %d gives only a preview; using quality %d\n", track_id,
+					   active_format_id, fmt);
+				active_format_id = fmt;
+			}
+			printf("qobuz: track %ld: quality %d, %s\n", track_id, fmt, mime && mime[0] ? mime : "stream");
+			if (refused_out) {
+				*refused_out = false;
+			}
+			if (preview_out) {
+				*preview_out = false;
+			}
+			return true;
+		}
+		if (r) {
+			fprintf(stderr, "qobuz: track %ld: format %d signature refused: %s\n", track_id, fmt, last_error);
+			refused = true;
+			break;
+		}
+		if (!p) {
+			fprintf(stderr, "qobuz: track %ld: format %d failed: %s\n", track_id, fmt, last_error);
+			break; // a network or other error: a lower format would not help
+		}
+		preview = true;
+	}
+	if (refused_out) {
+		*refused_out = refused;
+	}
+	if (preview_out) {
+		*preview_out = preview && !refused;
+	}
+	return false;
+}
+
 bool qobuz_track_url(long track_id, char *url_out, size_t url_size, char *mime, size_t mime_size, int *format_out) {
 	clear_error();
 	qobuz_ensure_keys(false);
 
 	bool refused = false;
-	if (request_file_url(track_id, format_id, url_out, url_size, mime, mime_size, format_out, &refused)) {
+	bool preview = false;
+	if (track_url_formats(track_id, url_out, url_size, mime, mime_size, format_out, &refused, &preview)) {
 		return true;
 	}
-	if (!refused) {
-		return false;
+	// A signature refusal means a stale/rotated secret. A preview from a pair
+	// that was never proved (cached from before) may be the same kind of wrong
+	// candidate: fetch and validate again once. A preview from an already
+	// validated pair is the service's answer for this account, not the key.
+	if (refused || (preview && !keys_verified)) {
+		printf("qobuz: %s, fetching the credentials again\n",
+			   refused ? "the signature was refused" : "the cached credentials gave only a preview");
+		if (qobuz_ensure_keys(true)) {
+			refused = false;
+			preview = false;
+			if (track_url_formats(track_id, url_out, url_size, mime, mime_size, format_out, &refused, &preview)) {
+				return true;
+			}
+		}
 	}
-
-	printf("qobuz: the signature was refused, fetching the credentials again\n");
-	if (!qobuz_ensure_keys(true)) {
-		return false;
-	}
-	return request_file_url(track_id, format_id, url_out, url_size, mime, mime_size, format_out, NULL);
+	return false;
 }
 
 // ---------------------------------------------------------------------------

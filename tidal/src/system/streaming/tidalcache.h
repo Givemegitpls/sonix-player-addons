@@ -140,8 +140,19 @@ const char *tidalcache_dir(void);
 // segments has no tags at all, because the tags live in the metadata blocks the
 // MP4 does not carry. Without this sidecar the player would show
 // "12345678.flac" for every hi-res track.
+//
+// Used for queue placeholders, before a track has been requested: an existing
+// file is located by every extension, otherwise the name is guessed from
+// `mime`.
 void tidalcache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
 							   const char *album, const char *album_id, int track_number, const char *cover_url);
+
+// The same sidecars for a track whose stream is already known. The path uses
+// the real stream container from tidalcache_extension(), so a hi-res DASH FLAC
+// gets its tags beside the `.flac` file rather than the wrapper's `.m4a` name.
+void tidalcache_write_sidecars_for_stream(long track_id, const tidal_stream_t *stream, const char *title,
+										  const char *artist, const char *album, const char *album_id, int track_number,
+										  const char *cover_url);
 
 // The Tidal album id the track belongs to, read back from the sidecar. False if
 // the path is not from this cache or the sidecar does not say. Used by "Show

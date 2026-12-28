@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: cache path naming, counted worker, prepare callback, stop.
+// Source: siesta5787/sonix-player, branch main, commit c79aeec65f; adapted for subsonic addon: permanent Subsonic folder files preferred for playback, downloader yield and path-to-song-id lookup for scrobbling.
 #include "subsonicplay.h"
 
 #include <pthread.h>
@@ -18,6 +20,7 @@
 #include "src/system/streaming/streamturn.h"
 
 #include "subsoniccache.h"
+#include "subsonicdl.h"
 #include "subsonicstop.h"
 
 // See subsonicplay.h. The shape of the queue and of the worker is zvuk's
@@ -125,6 +128,11 @@ void subsonicplay_path(const subsonic_track_t *track, char *out, size_t size) {
 	if (!track || !track->id[0]) {
 		return;
 	}
+	// A track saved for good under <card>/Subsonic plays from there with no
+	// network and no cache: that is the offline copy the user asked for.
+	if (subsonicdl_find(track, out, size)) {
+		return;
+	}
 	if (!subsoniccache_ready()) {
 		return; // no card: no path, and the callers refuse the action
 	}
@@ -188,14 +196,18 @@ static bool fetch_track(const subsonic_track_t *track, const char *path, char *e
 	if (subsoniccache_complete(path)) {
 		return true;
 	}
+	// Playback is about to take the download turn: a permanent offline save
+	// in the background gives way and resumes after it.
+	subsonicdl_yield();
+	// Audio first: the cache starts the download and returns once the prebuffer
+	// is on the card. Only then are the tags written (a tiny local file) and the
+	// cover queued for its own serialised background fetch, so neither delays
+	// playback or the next track's prefetch.
 	if (!subsoniccache_start(track, path)) {
 		const char *why = subsoniccache_last_error();
 		snprintf(error, error_size, "%s", why && why[0] ? why : tr("download_failed"));
 		return false;
 	}
-	// The tags and the cover before the path is handed over: the player reads
-	// the tags when it loads a track, and the cover beside the file is what the
-	// sheet draws -- both have to be there by then.
 	subsoniccache_write_sidecars(track, path);
 	subsoniccache_note_played(path);
 	return true;
@@ -479,6 +491,23 @@ bool subsonicplay_enqueue(const subsonic_track_t *track) {
 	device_state_queue_changed();
 	watch_start();
 	return true;
+}
+
+bool subsonicplay_song_id_for_path(const char *path, char *out, size_t size) {
+	if (!path || !path[0] || !out || !size) {
+		return false;
+	}
+	out[0] = '\0';
+	queued_t known;
+	if (queue_by_path(path, &known) && known.track.id[0]) {
+		snprintf(out, size, "%s", known.track.id);
+		return true;
+	}
+	if (subsoniccache_owns(path)) {
+		subsoniccache_song_id(path, out, size);
+		return out[0] != '\0';
+	}
+	return false;
 }
 
 // ---------------------------------------------------------------------------

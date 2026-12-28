@@ -1,9 +1,9 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Gravity Defied",
   "titles": { "Russian": "Gravity Defied", "Italiano": "Gravity Defied" },
   "section": "more",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "icon.png",
   "unload": "leave"
 }

@@ -1,11 +1,11 @@
 {
-	"api": 1,
+	"api": 2,
 	"title": "Subsonic",
 	"titles": {
 		"Russian": "Subsonic"
 	},
 	"section": "streaming",
-	"version": "0.2",
+	"version": "0.3",
 	"service": true,
 	"owns_paths": ["Addons/subsonic/cache/"],
 	"cache_path": "Addons/subsonic/cache/"

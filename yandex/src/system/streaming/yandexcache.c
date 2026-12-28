@@ -31,6 +31,29 @@
 #define PREBUFFER_BYTES (384L * 1024)
 #define MAX_BOX (32L * 1024 * 1024) // a flac-mp4 fragment larger than this is refused
 #define MAX_INIT (1024L * 1024)
+#define RANGE_WINDOW (4L * 1024 * 1024) // the fork's window, in bytes
+// A buffered Range GET holds its whole body in RAM (d->mem); keep the
+// fallback window small on this 57 MB board.
+#define RANGE_BUFFERED_MAX (256L * 1024)
+#define RANGE_TIMEOUT_SECS 20
+
+// What the server does with a closed Range request.
+typedef enum {
+	RANGE_MODE_UNKNOWN = 0, // not decided yet
+	RANGE_MODE_WINDOWS,		// 206 Partial Content, bounded windows work
+	RANGE_MODE_IGNORED,		// 200, the whole file from byte 0
+} range_mode_t;
+
+// How a buffered Range GET (the fallback when http_stream_open refuses a
+// partial response) ended.
+typedef enum {
+	RANGE_GET_OK = 0, // body is in download_t.mem
+	RANGE_GET_EOF,	  // 416: past the end
+	RANGE_GET_IGNORED,// 200: the server ignored Range
+	RANGE_GET_EMPTY,  // 206 with no bytes
+	RANGE_GET_REFUSED,// another HTTP status (in status_out)
+	RANGE_GET_NETERR, // no HTTP answer at all
+} range_get_t;
 
 static char cache_dir[400];	 // the one in use, "" while the card is gone
 static char addon_cache[400]; // "<addon>/cache", the path init() gave: the card coming back re-arms it
@@ -39,6 +62,7 @@ static __thread char last_error[256];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static unsigned sidecar_generation; // card changes and cancellation invalidate HTTP results
+static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER; // one cover request at a time
 
 typedef struct {
 	char track_id[YANDEX_ID_MAX];
@@ -54,11 +78,24 @@ typedef struct {
 	volatile bool abandon;
 	char error[256];
 
-	// the source: one GET from the first byte
+	// the source: ranged windows of 4 MB (yandexcache.h)
 	http_stream_t st;
 	bool st_open;
-	long src_pos;
-	long src_total;
+	long src_pos;	  // next source byte
+	long src_total;	  // total source bytes when known, 0 otherwise
+	long win_want;	  // bytes asked for in the current window
+	long win_end;	  // last source byte of the current window, -1 to EOF
+	long win_expected; // Content-Length of the response, 0 when unknown
+	long win_got;	  // bytes received from the current response
+	bool win_whole;	  // current response is the whole file from byte 0
+	uint8_t *mem;	  // buffered window body when streaming is refused
+	size_t mem_len;
+	size_t mem_off;
+	range_mode_t range_mode;
+	bool range_verified; // a probe confirmed 206 for this address
+	bool range_buffered; // http_stream_open refuses partial 206: use Range GETs
+	bool range_fatal;	 // an unsafe Range answer: do not retry or refresh
+	bool eof;
 	bool refreshed;
 	uint8_t key[CRYPTO_AES256_KEY_SIZE];
 	size_t key_len; // 16 or 32
@@ -259,64 +296,392 @@ static bool hex_key(const char *hex, uint8_t out[CRYPTO_AES256_KEY_SIZE], size_t
 }
 
 // ---------------------------------------------------------------------------
-// the source: one GET, from the first byte, its address renewed when it stops
+// the source: ranged windows of 4 MB, its address renewed when it stops
 // answering
 //
-// The fork opened this stream with a Range header and the browser's own headers
-// (http_stream_open_range/http_stream_resume in its http.h). This player's
-// http.h opens a stream from the first byte and takes no caller headers, so
-// three things are gone and they are not simulated here:
+// The fork opened a Range request per 4 MB window because Yandex's storage
+// hosts drop long connections: a drop then costs a window, not the track.
+// http_stream_open() takes extra headers, so the closed Range header goes on
+// the first request (and is dropped on a redirect). Each response is streamed
+// straight into the decrypt/unwrap pipeline. A server that ignores Range
+// (answers 200 with the whole file) is accepted only from byte 0; at any other
+// offset the download fails rather than splicing bytes 0.. onto the middle.
 //
-//   * the 4 MB windows yandexcache.h describes are gone: the connection stays
-//     open for the whole file instead of being renewed every four megabytes,
-//     so a connection the storage host drops costs the track rather than a
-//     window;
-//   * a dropped connection ends the download instead of resuming it (see
-//     src_read), and the partial file never enters the cache;
-//   * the CDN is asked with the player's User-Agent rather than the browser's.
-//
-// What is kept is the renewal of the signed address: those expire, and an open
-// refused once asks get-file-info again. addons/zvuk/.../zvukcache.c is the
-// same surgery on the same kind of module.
+// This player's http_stream_open() still refuses a 206 whose Content-Range
+// does not start at byte 0 (it protects callers that expected a whole file).
+// For such a window the request falls back to http_request() with the same
+// closed Range; that buffers one 4 MB window, the one place streaming cannot
+// be used as long as that check is in the player. addons/zvuk/.../zvukcache.c
+// is the same module for the other service.
 // ---------------------------------------------------------------------------
 
-static bool src_open(download_t *d) {
-	if (d->src_pos != 0) {
-		// Nothing below can put the source anywhere but the start.
-		snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+static void window_close(download_t *d) {
+	if (d->st_open) {
+		http_stream_close(&d->st);
+		d->st_open = false;
+	}
+	free(d->mem);
+	d->mem = NULL;
+	d->mem_len = 0;
+	d->mem_off = 0;
+	d->win_want = 0;
+	d->win_end = -1;
+	d->win_expected = 0;
+	d->win_got = 0;
+	d->win_whole = false;
+}
+
+static bool refresh_file(download_t *d) {
+	if (d->refreshed) {
 		return false;
 	}
-	for (int attempt = 0; attempt < 3 && !d->abandon; attempt++) {
-		if (http_stream_open(&d->st, d->file.url, 20)) {
-			d->st_open = true;
-			if (d->src_total <= 0 && d->st.content_length > 0) {
-				d->src_total = d->st.content_length;
-			}
-			return true;
+	d->refreshed = true;
+	yandex_file_t fresh;
+	// Only the same file under a new address will do: a different codec, or
+	// plain bytes where encrypted ones were coming (or the other way round),
+	// would splice two files into one.
+	if (!yandex_file_info(d->track_id, &fresh) || strcmp(fresh.codec, d->file.codec) != 0 ||
+		!fresh.key[0] != !d->file.key[0]) {
+		return false;
+	}
+	snprintf(d->file.url, sizeof(d->file.url), "%s", fresh.url);
+	if (fresh.key[0] && strcmp(fresh.key, d->file.key) != 0) {
+		size_t len = 0;
+		if (!hex_key(fresh.key, d->key, &len) || len != d->key_len) {
+			snprintf(d->error, sizeof(d->error), "%s", tr("yandex_cannot_decrypt"));
+			d->range_fatal = true;
+			return false;
 		}
-		// The signed address lives a limited time: an open refused once is
-		// retried with a fresh one, which costs one get-file-info.
-		if (!d->refreshed) {
-			d->refreshed = true;
-			yandex_file_t fresh;
-			// Only the same file under a new address will do: a different
-			// codec, or plain bytes where encrypted ones were coming (or the
-			// other way round), would splice two files into one.
-			if (yandex_file_info(d->track_id, &fresh) && strcmp(fresh.codec, d->file.codec) == 0 && !fresh.key[0] == !d->file.key[0]) {
-				snprintf(d->file.url, sizeof(d->file.url), "%s", fresh.url);
-				if (fresh.key[0] && strcmp(fresh.key, d->file.key) != 0) {
-					size_t len = 0;
-					if (!hex_key(fresh.key, d->key, &len) || len != d->key_len) {
-						break;
-					}
-					snprintf(d->file.key, sizeof(d->file.key), "%s", fresh.key);
-				}
-				continue;
+		snprintf(d->file.key, sizeof(d->file.key), "%s", fresh.key);
+	}
+	// A new address may be a different storage host: ask its Range behaviour
+	// again. The http_stream_open limitation is the player's, not the host's.
+	d->range_verified = false;
+	if (d->range_mode == RANGE_MODE_IGNORED) {
+		d->range_mode = RANGE_MODE_UNKNOWN;
+	}
+	return true;
+}
+
+// http_request() keeps the Range header across redirects while
+// http_stream_open() drops extra headers on a redirect; remembering the final
+// URL lets the stream ask the host that answered directly.
+static void adopt_final_url(download_t *d) {
+	const char *final = http_last_final_url();
+	if (final && final[0] && strcmp(final, d->file.url) != 0 && strlen(final) < sizeof(d->file.url)) {
+		snprintf(d->file.url, sizeof(d->file.url), "%s", final);
+	}
+}
+
+// A tiny Range GET used only to learn the status (206 or 200) when a stream
+// that opened at a non-zero offset could not be told apart from a full 200.
+static int probe_range(download_t *d, long pos) {
+	char headers[96];
+	snprintf(headers, sizeof(headers), "Range: bytes=%ld-%ld\r\n", pos, pos);
+	http_req_t req = {0};
+	req.method = "GET";
+	req.extra_headers = headers;
+	req.want_error_body = true;
+	req.allow_empty_body = true;
+	char *body = NULL;
+	size_t len = 0;
+	int status = 0;
+	bool ok = http_request(d->file.url, &req, &body, &len, 1, RANGE_TIMEOUT_SECS, &status);
+	if (ok) {
+		adopt_final_url(d);
+	}
+	free(body);
+	return status;
+}
+
+// One closed Range request through http_request(), used when a stream cannot
+// carry a partial range. The body is capped at `want`; a shorter body is a
+// short window and the next one continues from where it ended.
+static range_get_t fetch_buffered(download_t *d, long start, long want, int *status_out) {
+	long end = start + want - 1;
+	char headers[96];
+	snprintf(headers, sizeof(headers), "Range: bytes=%ld-%ld\r\n", start, end);
+	http_req_t req = {0};
+	req.method = "GET";
+	req.extra_headers = headers;
+	req.want_error_body = true;
+	req.allow_empty_body = true;
+	char *body = NULL;
+	size_t len = 0;
+	int status = 0;
+	bool ok = http_request(d->file.url, &req, &body, &len, (size_t)want, RANGE_TIMEOUT_SECS, &status);
+	if (ok) {
+		adopt_final_url(d);
+	}
+	*status_out = status;
+	if (status == 0) {
+		free(body);
+		return RANGE_GET_NETERR;
+	}
+	if (status >= 400 && status != 416) {
+		free(body);
+		return RANGE_GET_REFUSED;
+	}
+	if (!ok) {
+		// Body read failed or the response was cut short. Nothing is kept:
+		// the next attempt asks for the same range again.
+		free(body);
+		return RANGE_GET_NETERR;
+	}
+	if (status == 416) {
+		free(body);
+		return RANGE_GET_EOF;
+	}
+	if (status == 200) {
+		free(body);
+		return RANGE_GET_IGNORED;
+	}
+	if (status != 206) {
+		free(body);
+		return RANGE_GET_REFUSED;
+	}
+	if (!body || len == 0) {
+		free(body);
+		return RANGE_GET_EMPTY;
+	}
+	d->mem = (uint8_t *)body;
+	d->mem_len = len;
+	d->mem_off = 0;
+	d->win_want = want;
+	d->win_expected = (long)len;
+	d->win_got = 0;
+	d->win_whole = false;
+	d->win_end = start + (long)len - 1;
+	if (d->src_total > 0 && d->win_end >= d->src_total) {
+		d->win_end = d->src_total - 1;
+	}
+	return RANGE_GET_OK;
+}
+
+// Opens the whole file from byte 0, without a Range header: the safe way to
+// serve a server that ignores Range.
+static bool open_whole(download_t *d) {
+	if (!http_stream_open(&d->st, d->file.url, &(http_stream_opts_t){ .timeout_secs = RANGE_TIMEOUT_SECS })) {
+		return false;
+	}
+	d->st_open = true;
+	d->win_want = 0;
+	d->win_expected = d->st.content_length;
+	d->win_got = 0;
+	d->win_whole = true;
+	if (d->st.content_length > 0) {
+		d->src_total = d->st.content_length;
+		d->win_end = d->src_total - 1;
+	} else {
+		d->win_end = -1;
+	}
+	return true;
+}
+
+// Opens the next window at src_pos. True when a stream, a buffered window or
+// EOF is ready; false on a fatal/refused failure (d->error set).
+static bool open_window(download_t *d) {
+	for (int attempt = 0; attempt < 3 && !d->abandon; attempt++) {
+		if (d->range_fatal) {
+			return false;
+		}
+		if (d->range_mode == RANGE_MODE_IGNORED) {
+			if (d->src_pos != 0) {
+				printf("yandex: %s: server ignored Range at %ld, cannot resume\n", d->track_id, d->src_pos);
+				snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+				d->range_fatal = true;
+				return false;
 			}
+			if (open_whole(d)) {
+				printf("yandex: %s: server ignored Range, streaming the whole file\n", d->track_id);
+				return true;
+			}
+		} else {
+			if (d->src_total > 0 && d->src_pos >= d->src_total) {
+				d->eof = true;
+				return true;
+			}
+			long start = d->src_pos;
+			long want = RANGE_WINDOW;
+			if (d->src_total > 0 && want > d->src_total - start) {
+				want = d->src_total - start;
+			}
+			if (want <= 0) {
+				d->eof = true;
+				return true;
+			}
+			long end = start + want - 1;
+			int status = 0;
+
+			if (!d->range_buffered) {
+				char headers[96];
+				snprintf(headers, sizeof(headers), "Range: bytes=%ld-%ld\r\n", start, end);
+				http_stream_opts_t opts = {.timeout_secs = RANGE_TIMEOUT_SECS, .extra_headers = headers};
+				if (http_stream_open(&d->st, d->file.url, &opts)) {
+					d->st_open = true;
+					d->win_got = 0;
+					d->win_want = want;
+					long len = d->st.content_length;
+					if (start == 0 && len > want) {
+						// 200 with the whole file from the first byte: safe.
+						d->win_whole = true;
+						d->win_expected = len;
+						d->src_total = len;
+						d->win_end = len - 1;
+						d->range_mode = RANGE_MODE_IGNORED;
+						printf("yandex: %s: server ignored Range, streaming the whole file\n", d->track_id);
+						return true;
+					}
+					if (start > 0) {
+						bool looks_whole = len > want || (d->src_total > 0 && len > d->src_total - start) ||
+										   (d->src_total > 0 && len == d->src_total);
+						if (looks_whole) {
+							window_close(d);
+							printf("yandex: %s: server ignored Range at %ld (HTTP 200)\n", d->track_id, start);
+							snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+							d->range_fatal = true;
+							return false;
+						}
+						if (!d->range_verified) {
+							long total_len = len;
+							window_close(d);
+							int probe = probe_range(d, start);
+							if (d->abandon) {
+								return false;
+							}
+							if (probe == 206) {
+								d->range_verified = true;
+								d->range_mode = RANGE_MODE_WINDOWS;
+								attempt--; // not a failed attempt: open the stream again
+								continue;
+							}
+							if (probe == 200) {
+								// The full body started at byte 0. If its length is
+								// exactly what has already been read from byte 0,
+								// the track is already complete.
+								if (total_len > 0 && start == total_len) {
+									d->src_total = total_len;
+									d->range_mode = RANGE_MODE_IGNORED;
+									d->eof = true;
+									return true;
+								}
+								printf("yandex: %s: server ignored Range at %ld (HTTP 200)\n", d->track_id, start);
+								snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+								d->range_fatal = true;
+								return false;
+							}
+							if (probe == 416) {
+								d->eof = true;
+								return true;
+							}
+							if (probe > 0) {
+								printf("yandex: %s: range %ld-%ld refused (HTTP %d)\n", d->track_id, start, end, probe);
+								snprintf(d->error, sizeof(d->error), "%s: HTTP %d", tr("download_failed"), probe);
+							} else {
+								const char *why = http_last_error();
+								printf("yandex: %s: range %ld-%ld failed%s%s\n", d->track_id, start, end,
+									   why && why[0] ? ": " : "", why && why[0] ? why : "");
+								snprintf(d->error, sizeof(d->error), "%s", why && why[0] ? why : tr("download_failed"));
+							}
+							// fall through to retry/refresh
+						} else {
+							d->win_whole = false;
+							d->win_expected = len;
+							d->win_end = len > 0 ? start + len - 1 : end;
+							if (d->src_total > 0 && d->win_end >= d->src_total) {
+								d->win_end = d->src_total - 1;
+							}
+							return true;
+						}
+					} else {
+						d->win_whole = false;
+						d->win_expected = len;
+						d->win_end = len > 0 ? start + len - 1 : end;
+						if (d->src_total > 0 && d->win_end >= d->src_total) {
+							d->win_end = d->src_total - 1;
+						}
+						return true;
+					}
+				}
+			}
+
+			// No streaming (or stream_open refused the partial response):
+			// one bounded Range GET, whose status is explicit. The body is
+			// held in RAM for this path, so cap what it asks for.
+			if (want > RANGE_BUFFERED_MAX) {
+				want = RANGE_BUFFERED_MAX;
+				end = start + want - 1;
+			}
+			bool was_buffered = d->range_buffered;
+			range_get_t got = fetch_buffered(d, start, want, &status);
+			if (d->abandon) {
+				window_close(d);
+				return false;
+			}
+			if (got == RANGE_GET_OK) {
+				if (!was_buffered && start > 0) {
+					d->range_buffered = true;
+					d->range_verified = true;
+					printf("yandex: %s: stream open refused a partial range, fetching windows with Range GETs\n",
+						   d->track_id);
+				}
+				return true;
+			}
+			if (got == RANGE_GET_EOF) {
+				if (start > 0) {
+					d->eof = true;
+					return true;
+				}
+				printf("yandex: %s: empty file (range at 0 refused)\n", d->track_id);
+				snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+				d->range_fatal = true;
+				return false;
+			}
+			if (got == RANGE_GET_IGNORED) {
+				if (start == 0) {
+					d->range_mode = RANGE_MODE_IGNORED;
+					attempt--; // not a failed attempt: next pass opens the whole file
+					continue;
+				}
+				printf("yandex: %s: server ignored Range at %ld (HTTP 200)\n", d->track_id, start);
+				snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+				d->range_fatal = true;
+				return false;
+			}
+			if (got == RANGE_GET_EMPTY) {
+				printf("yandex: %s: empty Range response at %ld\n", d->track_id, start);
+				snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+				d->range_fatal = true;
+				return false;
+			}
+			if (status > 0) {
+				printf("yandex: %s: range %ld-%ld refused (HTTP %d)\n", d->track_id, start, end, status);
+				snprintf(d->error, sizeof(d->error), "%s: HTTP %d", tr("download_failed"), status);
+			} else {
+				const char *why = http_last_error();
+				printf("yandex: %s: range %ld-%ld failed%s%s\n", d->track_id, start, end, why && why[0] ? ": " : "",
+					   why && why[0] ? why : "");
+				snprintf(d->error, sizeof(d->error), "%s", why && why[0] ? why : tr("download_failed"));
+			}
+		}
+
+		// The signed address lives a limited time: a refused range or open is
+		// retried once with a fresh one, which costs one get-file-info.
+		if (refresh_file(d)) {
+			continue;
+		}
+		if (d->range_fatal) {
+			return false;
+		}
+		if (d->abandon) {
+			return false;
 		}
 		sleep(1);
 	}
-	snprintf(d->error, sizeof(d->error), "%s", http_last_error());
+	if (!d->abandon && !d->error[0]) {
+		const char *why = http_last_error();
+		snprintf(d->error, sizeof(d->error), "%s", why && why[0] ? why : tr("download_failed"));
+	}
 	return false;
 }
 
@@ -344,41 +709,55 @@ static bool others_downloading(void) {
 }
 
 // A save to the library (detached) lets go of its connection while anything
-// playback needs is coming down. Without a Range request it cannot pick up where
-// it stopped (see "the source"), so the save fails when it goes on and the track
-// is fetched again the next time it is asked for; it costs the save, not the
-// playback it gave way to.
+// playback needs is coming down, and resumes from the same byte with the next
+// ranged window.
 static void give_way(download_t *d) {
 	if (!d->detached || !others_downloading()) {
 		return;
 	}
+	if (d->mem && d->mem_off < d->mem_len) {
+		return; // already fetched into memory; no connection is held
+	}
 	if (d->st_open) {
-		http_stream_close(&d->st);
-		d->st_open = false;
+		window_close(d);
 	}
 	printf("yandex: saving %s waits for playback's download (at %ld bytes)\n", d->track_id, d->src_pos);
 	while (!d->abandon && others_downloading()) {
 		usleep(500 * 1000);
 	}
-	printf("yandex: saving %s goes on\n", d->track_id);
+	if (!d->abandon) {
+		printf("yandex: saving %s goes on\n", d->track_id);
+	}
 }
 
 // Reads up to `n` bytes at the source position, decrypted. 0 at the end of
 // the file, -1 on failure.
 static long src_read(download_t *d, uint8_t *buf, long n) {
-	if (d->src_total > 0 && d->src_pos >= d->src_total) {
+	if (n <= 0) {
 		return 0;
 	}
-	give_way(d);
-	for (int attempt = 0; attempt < 3; attempt++) {
+	for (int stalls = 0;;) {
 		if (d->abandon) {
 			return -1;
 		}
-		if (!d->st_open && !src_open(d)) {
-			return -1;
+		if (d->eof || (d->src_total > 0 && d->src_pos >= d->src_total)) {
+			return 0;
 		}
-		int got = http_stream_read(&d->st, buf, (int)n);
-		if (got > 0) {
+		if (d->mem && d->mem_off < d->mem_len) {
+			long got = (long)(d->mem_len - d->mem_off);
+			if (got > n) {
+				got = n;
+			}
+			memcpy(buf, d->mem + d->mem_off, (size_t)got);
+			d->mem_off += (size_t)got;
+			d->win_got += got;
+			if (d->mem_off >= d->mem_len) {
+				free(d->mem);
+				d->mem = NULL;
+				d->mem_len = 0;
+				d->mem_off = 0;
+				d->win_end = -1;
+			}
 			if (d->encrypted) {
 				static const uint8_t ZERO_IV[16] = {0};
 				if (!crypto_aes_ctr(d->key, d->key_len, ZERO_IV, buf, buf, (size_t)got, (uint64_t)d->src_pos)) {
@@ -389,21 +768,95 @@ static long src_read(download_t *d, uint8_t *buf, long n) {
 			d->src_pos += got;
 			return got;
 		}
-		if (got == 0 && (d->src_total <= 0 || d->src_pos >= d->src_total)) {
-			return 0; // the end, unknown length or reached
+		if (d->mem) {
+			free(d->mem);
+			d->mem = NULL;
+			d->mem_len = 0;
+			d->mem_off = 0;
 		}
-		// Dropped in the middle. Resuming would need a Range request, which
-		// this player's http.h cannot make, and starting again from byte 0
-		// would splice a second copy of the file into the first. The download
-		// ends here; growfile's marker keeps the partial file out of the cache,
-		// and the track is fetched from the start when it is played again.
-		printf("yandex: %s: connection lost at %ld bytes, no resume without a Range request\n", d->track_id, d->src_pos);
-		snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
-		http_stream_close(&d->st);
-		d->st_open = false;
-		return -1;
+		give_way(d);
+		if (d->abandon) {
+			return -1;
+		}
+		if (!d->st_open) {
+			if (!open_window(d)) {
+				return -1;
+			}
+			if (d->eof) {
+				return 0;
+			}
+			if (d->mem) {
+				continue;
+			}
+		}
+		if (!d->st_open) {
+			continue;
+		}
+		long want = n;
+		if (d->win_end >= 0) {
+			long left = d->win_end - d->src_pos + 1;
+			if (left <= 0) {
+				window_close(d);
+				continue;
+			}
+			if (want > left) {
+				want = left;
+			}
+		}
+		int got = http_stream_read(&d->st, buf, (int)want);
+		if (got > 0) {
+			d->win_got += got;
+			if (d->encrypted) {
+				static const uint8_t ZERO_IV[16] = {0};
+				if (!crypto_aes_ctr(d->key, d->key_len, ZERO_IV, buf, buf, (size_t)got, (uint64_t)d->src_pos)) {
+					snprintf(d->error, sizeof(d->error), "%s", tr("yandex_cannot_decrypt"));
+					return -1;
+				}
+			}
+			d->src_pos += got;
+			return got;
+		}
+		if (d->abandon) {
+			window_close(d);
+			return -1;
+		}
+		// End of this response or a drop. A whole-file response is the end
+		// only when its Content-Length is reached; a bounded window is closed
+		// and the next one continues from src_pos, so a short window or a
+		// dropped connection resumes seamlessly.
+		bool premature = false;
+		if (d->win_whole) {
+			if (d->src_total > 0 && d->src_pos < d->src_total) {
+				premature = true;
+			} else {
+				window_close(d);
+				d->eof = true;
+				return 0;
+			}
+		} else if (got == 0 && d->win_expected > 0 && d->win_got >= d->win_expected) {
+			window_close(d);
+			continue;
+		} else if (got < 0) {
+			premature = true;
+		} else if (d->win_end >= 0 && d->src_pos <= d->win_end) {
+			// The response ended before the requested window did: either a
+			// short window or a drop; the next Range at src_pos tells (416
+			// means the end of the file).
+			premature = true;
+		} else {
+			window_close(d);
+			continue;
+		}
+		if (premature) {
+			bool had = d->win_got > 0;
+			window_close(d);
+			if (!had && ++stalls >= 4) {
+				printf("yandex: %s: connection lost at %ld bytes\n", d->track_id, d->src_pos);
+				snprintf(d->error, sizeof(d->error), "%s", tr("download_failed"));
+				return -1;
+			}
+		}
 	}
-	return -1;
 }
 
 static bool src_read_full(download_t *d, uint8_t *buf, long n) {
@@ -672,9 +1125,7 @@ static void *download_main(void *arg) {
 	streamturn_acquire();
 	bool ok = !d->abandon && (d->unwrap ? unwrap_mp4(d) : copy_raw(d));
 	streamturn_release();
-	if (d->st_open) {
-		http_stream_close(&d->st);
-	}
+	window_close(d);
 	if (fclose(d->f) != 0) {
 		if (!d->error[0]) {
 			write_error(d);
@@ -755,10 +1206,7 @@ bool yandexcache_fetch(const char *track_id, const yandex_file_t *file, FILE *ou
 
 	pthread_mutex_lock(&lock);
 	detached = NULL;
-	if (d->st_open) {
-		http_stream_close(&d->st);
-		d->st_open = false;
-	}
+	window_close(d);
 	pthread_mutex_unlock(&lock);
 	if (!ok && err && err_size) {
 		snprintf(err, err_size, "%s", d->abandon ? tr("download_cancelled") : d->error[0] ? d->error : tr("download_failed"));
@@ -1203,8 +1651,8 @@ static int sidecar_pin(const char *path, unsigned generation) {
 	return pin;
 }
 
-void yandexcache_write_sidecars(const yandex_track_t *track, const char *path) {
-	if (!track || !path || !path[0]) {
+void yandexcache_write_tags(const yandex_track_t *track, const char *path) {
+	if (!track || !path || !path[0] || !track->title[0]) {
 		return;
 	}
 	pthread_mutex_lock(&lock);
@@ -1217,7 +1665,7 @@ void yandexcache_write_sidecars(const yandex_track_t *track, const char *path) {
 	char tags[600], tmp[620];
 	snprintf(tags, sizeof(tags), "%.560s.tags", path);
 	snprintf(tmp, sizeof(tmp), "%s.tmp", tags);
-	FILE *f = track->title[0] ? fopen(tmp, "w") : NULL;
+	FILE *f = fopen(tmp, "w");
 	if (f) {
 		bool ok = fprintf(f, "title=%s\nartist=%s\nalbum=%s\nalbum_id=%s\ntrack=%d\n", track->title, track->artist, track->album, track->album_id, track->track_number) > 0;
 		if (fclose(f) != 0) {
@@ -1227,22 +1675,53 @@ void yandexcache_write_sidecars(const yandex_track_t *track, const char *path) {
 			remove(tmp);
 		}
 	}
+	close(pin);
+}
+
+void yandexcache_write_cover(const yandex_track_t *track, const char *path) {
+	if (!track || !path || !path[0] || !track->cover[0]) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	unsigned generation = sidecar_generation;
+	pthread_mutex_unlock(&lock);
+	int pin = sidecar_pin(path, generation);
+	if (pin < 0) {
+		return;
+	}
 	char jpg[600];
 	const char *dot = strrchr(path, '.');
 	snprintf(jpg, sizeof(jpg), "%.*s.jpg", (int)(dot ? dot - path : (long)strlen(path)), path);
 	bool have_cover = streamcover_file_valid(jpg);
 	close(pin);
-	if (!track->cover[0] || have_cover) {
+	if (have_cover) {
 		return;
 	}
-	char *body = NULL;
-	size_t len = 0;
-	if (http_get(track->cover, &body, &len, STREAMCOVER_MAX_BYTES, 15) && streamcover_valid(body, len)) {
-		pin = sidecar_pin(path, generation);
-		if (pin >= 0) {
-			streamcover_store(jpg, body, len);
-			close(pin);
+	// Serialize cover requests: a queue never opens several at once. The lock
+	// covers the HTTP wait only, and re-checks the file in case another caller
+	// stored it meanwhile.
+	pthread_mutex_lock(&cover_lock);
+	have_cover = streamcover_file_valid(jpg);
+	if (!have_cover) {
+		char *body = NULL;
+		size_t len = 0;
+		if (http_get(track->cover, &body, &len, STREAMCOVER_MAX_BYTES, 15) && streamcover_valid(body, len)) {
+			pin = sidecar_pin(path, generation);
+			if (pin >= 0) {
+				streamcover_store(jpg, body, len);
+				close(pin);
+			}
+		} else {
+			const char *why = http_last_error();
+			fprintf(stderr, "yandexcache: cover '%s' not downloaded: %s\n", track->cover,
+					why && why[0] ? why : "no reason given");
 		}
+		free(body);
 	}
-	free(body);
+	pthread_mutex_unlock(&cover_lock);
+}
+
+void yandexcache_write_sidecars(const yandex_track_t *track, const char *path) {
+	yandexcache_write_tags(track, path);
+	yandexcache_write_cover(track, path);
 }

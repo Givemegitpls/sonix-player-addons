@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "title": "Sudoku",
+  "titles": { "Russian": "Судоку" },
+  "section": "more",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave"
+}

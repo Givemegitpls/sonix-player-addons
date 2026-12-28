@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3;
+// carried into the subsonic addon and adapted to the addon cache folder.
 #include "subsoniccache.h"
 
 #include <dirent.h>
@@ -268,7 +270,7 @@ static void src_close(download_t *d) {
 // drops mid-file ends the download (see src_read) instead of splicing a second
 // copy of the file into the first.
 static bool src_open(download_t *d, const char *url) {
-	if (http_stream_open(&d->st, url, STREAM_TIMEOUT_SECS)) {
+	if (http_stream_open(&d->st, url, &(http_stream_opts_t){ .timeout_secs = STREAM_TIMEOUT_SECS })) {
 		d->st_open = true;
 		return true;
 	}
@@ -828,14 +830,68 @@ static void write_cover(const subsonic_track_t *track, const char *path) {
 	free(body);
 }
 
+static pthread_mutex_t sidecar_lock = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct {
+	subsonic_track_t track;
+	char path[SUBSONICCACHE_PATH_MAX];
+	unsigned generation;
+} cover_job_t;
+
+// The cover is the only network sidecar. Its thread starts after the audio is
+// already being downloaded/played, so a slow or dead cover server can never
+// delay the first note; the mutex keeps covers strictly one at a time.
+static void *cover_main(void *arg) {
+	thread_be_background("subsonic cover");
+	cover_job_t *job = arg;
+	pthread_mutex_lock(&sidecar_lock);
+	if (!stopping && sidecar_card_ok(job->path, job->generation)) {
+		write_cover(&job->track, job->path);
+	}
+	pthread_mutex_unlock(&sidecar_lock);
+	free(job);
+	subsonic_stop_leave(&threads);
+	return NULL;
+}
+
+static void queue_cover(const subsonic_track_t *track, const char *path) {
+	if (!track->cover_id[0] || stopping) {
+		return;
+	}
+	cover_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	job->track = *track;
+	snprintf(job->path, sizeof(job->path), "%s", path);
+	pthread_mutex_lock(&lock);
+	job->generation = generation;
+	pthread_mutex_unlock(&lock);
+
+	pthread_t th;
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	pthread_attr_setstacksize(&attr, 192 * 1024);
+	subsonic_stop_enter(&threads);
+	int err = pthread_create(&th, &attr, cover_main, job);
+	if (err != 0) {
+		subsonic_stop_leave(&threads);
+		free(job);
+	}
+	pthread_attr_destroy(&attr);
+}
+
 void subsoniccache_write_sidecars(const subsonic_track_t *track, const char *path) {
-	if (!track || !path || !path[0] || !subsoniccache_ready() || !subsoniccache_owns(path)) {
+	if (!track || !path || !path[0] || !subsoniccache_ready() || !subsoniccache_owns(path) || stopping) {
 		return;
 	}
 	// Only for a file this addon is about to play or keep: a path outside the
-	// cache would put a .tags beside the user's own music.
+	// cache would put a .tags beside the user's own music. The tags are a tiny
+	// local write and go now so the player has them when the track starts; the
+	// cover is fetched in the background and never delays audio.
 	write_tags(track, path);
-	write_cover(track, path);
+	queue_cover(track, path);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,8 @@
+{
+	"api": 2,
+	"title": "WireGuard",
+	"titles": { "Russian": "WireGuard" },
+	"section": "wireless",
+	"version": "0.1.0",
+	"icon": "icon.png"
+}

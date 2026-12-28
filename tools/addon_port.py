@@ -521,7 +521,7 @@ def callers(tree: Path, report: Report, group: set[Path], symbols: set[str]) -> 
 # Scaffold
 # ---------------------------------------------------------------------------
 ADDON_JSON = """{{
-  "api": 1,
+  "api": 2,
   "title": "{title}",
   "section": "{section}",{order}
   "version": "0.1",

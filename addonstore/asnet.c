@@ -280,7 +280,7 @@ bool as_download(const char *url, const char *path, long expect_size, const char
 	http_stream_t stream;
 	memset(&stream, 0, sizeof(stream));
 	stream.fd = -1;
-	if (!http_stream_open(&stream, url, DOWNLOAD_TIMEOUT_SECS)) {
+	if (!http_stream_open(&stream, url, &(http_stream_opts_t){ .timeout_secs = DOWNLOAD_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		set_error(error, errsz, why && why[0] ? why : "the download did not start");
 		fclose(f);

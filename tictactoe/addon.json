@@ -1,9 +1,9 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Tic Tac Toe",
   "titles": { "Russian": "Крестики-нолики", "Italiano": "Tris" },
   "section": "more",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "icon.png",
   "unload": "leave"
 }

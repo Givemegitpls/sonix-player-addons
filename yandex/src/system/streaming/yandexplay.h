@@ -73,6 +73,11 @@ void yandexplay_signed_out(void);
 // it is needed, tells My Wave what plays.
 void yandexplay_watch(void);
 
+// Whether a fetch, metadata lookup or audio download is in flight or wanted:
+// the page defers row/list covers while it is true, so no cover is fetched
+// alongside the audio stream.
+bool yandexplay_network_busy(void);
+
 // device_state's prepare callback: false (and the track fetched, playback
 // started when it is here) when the file is not on the card yet.
 bool yandexplay_prepare_track(const char *path);

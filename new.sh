@@ -47,7 +47,7 @@ title=$(printf '%s' "$id" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "
 
 cat >"$here/$id/addon.json" <<EOF
 {
-	"api": 1,
+	"api": 2,
 	"title": "$title",
 	"section": "$section",
 	"version": "0.1"

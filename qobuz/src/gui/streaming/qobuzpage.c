@@ -64,6 +64,8 @@ static lv_obj_t *search_screen;
 // address of the variable (grid_entry_t.target), as for every other page.
 lv_obj_t *qobuz_screen;
 
+static lv_obj_t *qsettings_screen;
+
 // ---------------------------------------------------------------------------
 // the worker
 // ---------------------------------------------------------------------------
@@ -133,6 +135,8 @@ static const char *page_owner;
 // knows about: a widget whose callback is code in a dlclose()d .so is a crash on
 // the next tap (addon.h, sonix_addon_own_screen). One lv_obj_create(NULL) left
 // outside this function is a page nobody unloads.
+static void busy_screen_unloaded_cb(lv_event_t *e);
+
 static lv_obj_t *own_screen(void) {
 	lv_obj_t *screen = lv_obj_create(NULL);
 	// The theme's screen style, which is where the page's background colour
@@ -142,6 +146,7 @@ static lv_obj_t *own_screen(void) {
 	// invisible on it, the magnifier included.
 	lv_obj_add_style(screen, &theme_style_screen, 0);
 	sonix_addon_own_screen(page_owner, screen);
+	lv_obj_add_event_cb(screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	return screen;
 }
 
@@ -203,11 +208,28 @@ static void submit(const job_t *job) {
 // understood without reading and needing no translation. The text callers pass
 // is ignored.
 static lv_obj_t *busy_layer;
+static lv_timer_t *busy_timer;
+
+// The veil sits below the header on purpose: while a request is in flight the
+// status bar, the title and the back button stay reachable. A tap on the veil
+// dismisses it, and it also goes away by itself after BUSY_TIMEOUT_MS, so a
+// slow or dead network can never leave the page locked.
+#define BUSY_TIMEOUT_MS 30000
 
 static void busy_hide(void) {
+	if (busy_timer) {
+		lv_timer_delete(busy_timer);
+		busy_timer = NULL;
+	}
 	if (busy_layer) {
 		lv_obj_set_hidden(busy_layer, true);
 	}
+}
+
+static void busy_timeout_cb(lv_timer_t *timer) {
+	(void)timer;
+	busy_timer = NULL; // repeat count 1: LVGL deletes it after this call
+	busy_hide();
 }
 
 static void busy_show(const char *text) {
@@ -215,14 +237,33 @@ static void busy_show(const char *text) {
 	if (!busy_layer) {
 		return;
 	}
+	if (busy_timer) {
+		lv_timer_delete(busy_timer);
+		busy_timer = NULL;
+	}
+	busy_timer = lv_timer_create(busy_timeout_cb, BUSY_TIMEOUT_MS, NULL);
+	if (busy_timer) {
+		lv_timer_set_repeat_count(busy_timer, 1);
+	}
 	lv_obj_set_hidden(busy_layer, false);
 	lv_obj_move_foreground(busy_layer);
 }
 
-static void build_busy_layer(void) {
+static void busy_dismiss_cb(lv_event_t *e) {
+	(void)e;
+	busy_hide();
+}
+
+static void busy_screen_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	busy_hide();
+}
+
+static void build_busy_layer(gui_config_t *cfg) {
+	int top = settingsrow_content_top(cfg);
 	busy_layer = lv_obj_create(lv_layer_sys());
-	lv_obj_set_size(busy_layer, lv_pct(100), lv_pct(100));
-	lv_obj_set_pos(busy_layer, 0, 0);
+	lv_obj_set_size(busy_layer, lv_pct(100), cfg->screen_height - top);
+	lv_obj_set_pos(busy_layer, 0, top);
 	lv_obj_set_style_bg_color(busy_layer, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(busy_layer, LV_OPA_50, 0);
 	lv_obj_set_style_border_width(busy_layer, 0, 0);
@@ -231,6 +272,8 @@ static void build_busy_layer(void) {
 	lv_obj_set_hidden(busy_layer, true);
 	lv_obj_set_flex_flow(busy_layer, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(busy_layer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_clickable(busy_layer, true);
+	lv_obj_add_event_cb(busy_layer, busy_dismiss_cb, LV_EVENT_CLICKED, NULL);
 
 	// White rather than the theme colour: the veil underneath is 50% black over
 	// any page, so the background here is dark in both themes.
@@ -911,6 +954,11 @@ static void fill_list(int from) {
 // what comes back from the worker, on the GUI thread
 // ---------------------------------------------------------------------------
 
+static bool qobuz_page_active(void) {
+	lv_obj_t *active = lv_screen_active();
+	return active == qobuz_screen || active == list_screen || active == search_screen || active == qsettings_screen;
+}
+
 static void job_done_cb(void *user) {
 	(void)user;
 	busy_hide();
@@ -927,8 +975,10 @@ static void job_done_cb(void *user) {
 		}
 		rebuild_home();
 		if (result_error[0]) {
-			gui_notify_popup(result_error);
-		} else {
+			if (qobuz_page_active()) {
+				gui_notify_popup(result_error);
+			}
+		} else if (qobuz_page_active()) {
 			switch_screen(qobuz_screen);
 			toast_success("signed_in");
 		}
@@ -936,7 +986,9 @@ static void job_done_cb(void *user) {
 	}
 
 	if (result_error[0]) {
-		gui_notify_popup(result_error);
+		if (qobuz_page_active()) {
+			gui_notify_popup(result_error);
+		}
 		page_loading = false;
 		return;
 	}
@@ -955,7 +1007,7 @@ static void job_done_cb(void *user) {
 		// the list really ended, and nothing more is requested.
 		page_loading = false;
 		page_more = (result_count - result_from == QOBUZ_PAGE_LIMIT) && result_count < QOBUZ_MAX_HELD;
-		if (lv_screen_active() != list_screen && result_from == 0) {
+		if (qobuz_page_active() && lv_screen_active() != list_screen && result_from == 0) {
 			switch_screen(list_screen);
 		}
 		break;
@@ -1143,7 +1195,36 @@ static bool prefetch_started;
 // waits a moment and retries.
 static long prefetch_failed_id;
 static uint32_t prefetch_failed_ms;
+static int prefetch_failed_count;
+// Set by prefetch_urgent() under prefetch_lock: an explicit play request
+// bypasses the failure backoff once, so pressing play again never waits out
+// the watchdog's pause.
+static long prefetch_urgent_id;
 #define PREFETCH_RETRY_MS 4000
+#define PREFETCH_RETRY_MAX_MS 60000
+
+// Repeated failures of the same track (dead network or proxy) back off from
+// 4 s to a minute instead of being retried every few seconds forever.
+static int prefetch_retry_delay_ms(void) {
+	int shift = prefetch_failed_count <= 1 ? 0 : prefetch_failed_count - 1;
+	if (shift > 4) {
+		shift = 4;
+	}
+	int delay = PREFETCH_RETRY_MS << shift;
+	return delay > PREFETCH_RETRY_MAX_MS ? PREFETCH_RETRY_MAX_MS : delay;
+}
+
+static void note_prefetch_failure(long id) {
+	if (prefetch_failed_id == id && prefetch_failed_count > 0) {
+		if (prefetch_failed_count < 100) {
+			prefetch_failed_count++;
+		}
+	} else {
+		prefetch_failed_id = id;
+		prefetch_failed_count = 1;
+	}
+	prefetch_failed_ms = lv_tick_get();
+}
 
 static void *prefetch_main(void *arg);
 
@@ -1224,14 +1305,15 @@ static void prefetch_urgent(const char *wanted_path) {
 	pthread_mutex_lock(&prefetch_lock);
 	if (!page_stopping) {
 		prefetch_want_id = wanted;
+		prefetch_urgent_id = wanted;
 	}
 	pthread_cond_broadcast(&prefetch_ready);
 	pthread_mutex_unlock(&prefetch_lock);
 }
 
-// Prefetches one track of the list while another plays: signed URL, download,
-// and the sidecar files (tags and cover) so that everything is ready by the
-// time its turn comes.
+// Prefetches one track of the list while another plays: signed URL, audio
+// download, then the sidecar files (tags and cover) so that playback is not
+// delayed by the cover request.
 static bool prepare_track(const qobuz_track_t *track, char *path, size_t size) {
 	char url[QOBUZ_URL_MAX];
 	char mime[64];
@@ -1266,6 +1348,9 @@ static bool prepare_track(const qobuz_track_t *track, char *path, size_t size) {
 		fprintf(stderr, "qobuz: WARNING real name '%s' but the queue expects '%s'\n", path, guessed);
 	}
 
+	// Metadata and cover after the audio download has started: the cover is
+	// another network request and must not delay playback. A failed cover does
+	// not stop the track.
 	qobuzcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, track->cover);
 	// Prefetched tracks count too: they are files taking up card space, which is
@@ -1314,8 +1399,8 @@ static void do_play(int index) {
 
 	qobuzcache_note_played(path);
 
-	// Tags BEFORE starting playback: that is when device_state reads the
-	// metadata, and a moment later would be too late.
+	// Tags just after audio starts, before playback is queued: that is when
+	// device_state reads the metadata, and a moment later would be too late.
 	qobuzcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, NULL);
 
@@ -1356,10 +1441,10 @@ static void do_play(int index) {
 	}
 
 	// Tags for the WHOLE queue, immediately. They are text files of a few dozen
-	// bytes and cost nothing (no covers here: those are downloads, and arrive
-	// with the track). Without them the Queue page would show the file name,
-	// which is the track identifier, instead of the title for everything not
-	// yet downloaded.
+	// bytes and cost nothing (no covers here: each cover is another download
+	// and arrives after its track's audio starts). Without them the Queue page
+	// would show the file name, which is the track identifier, instead of the
+	// title for everything not yet downloaded.
 	for (int i = 0; i < queued_count; i++) {
 		if (i == start) {
 			continue; // already written, and under the real name
@@ -1370,9 +1455,10 @@ static void do_play(int index) {
 
 	device_state_play_list(path_ptr, queued_count, start);
 
-	// The cover last, with the music already playing: it is another download and
-	// not worth delaying the first note for. It deliberately comes before the
-	// player is opened, so the image is there when the page appears.
+	// The cover last, with the music already playing: it is another download
+	// and not worth delaying the first note for. It deliberately comes before
+	// the player is opened, so the image is there when the page appears; a
+	// failed cover does not stop the track.
 	qobuzcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
 							  track->track_number, track->cover);
 
@@ -1502,12 +1588,24 @@ static void *prefetch_main(void *arg) {
 			break;
 		}
 		long id = prefetch_want_id;
+		// An explicit play request gets its turn at once, without the failure
+		// pause the watchdog obeys.
+		bool urgent = prefetch_urgent_id == id;
+		if (urgent) {
+			prefetch_urgent_id = 0;
+		}
 		pthread_mutex_unlock(&prefetch_lock);
+		if (urgent) {
+			prefetch_failed_id = 0;
+			prefetch_failed_count = 0;
+			prefetch_failed_ms = 0;
+		}
 
 		// A track that just failed is not retried at once: the watchdog would
 		// re-queue it every second and this would knock on Qobuz sixty times a
 		// minute to hear the same answer.
-		if (id == prefetch_failed_id && lv_tick_get() - prefetch_failed_ms < PREFETCH_RETRY_MS) {
+		if (id == prefetch_failed_id &&
+			lv_tick_get() - prefetch_failed_ms < (uint32_t)prefetch_retry_delay_ms()) {
 			usleep(300 * 1000);
 			continue;
 		}
@@ -1525,8 +1623,7 @@ static void *prefetch_main(void *arg) {
 			// Not in the queue being played: wait for the watchdog to recompute
 			// instead of downloading for the previous queue.
 			fprintf(stderr, "qobuz: %ld is not in the list we know, not downloading it\n", id);
-			prefetch_failed_id = id;
-			prefetch_failed_ms = lv_tick_get();
+			note_prefetch_failure(id);
 			pthread_mutex_lock(&prefetch_lock);
 			if (prefetch_want_id == id) {
 				prefetch_want_id = 0;
@@ -1562,10 +1659,10 @@ static void *prefetch_main(void *arg) {
 		bool ok = prepare_track(&track, next_path, sizeof(next_path));
 		if (!ok) {
 			fprintf(stderr, "qobuz: %ld does not download: %s\n", track.id, qobuzcache_last_error());
-			prefetch_failed_id = id;
-			prefetch_failed_ms = lv_tick_get();
+			note_prefetch_failure(id);
 		} else if (prefetch_failed_id == id) {
 			prefetch_failed_id = 0;
+			prefetch_failed_count = 0;
 		}
 
 		// However it went, this request has been served: the watchdog will
@@ -2261,7 +2358,6 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 // choice in this interface, and sign-out as a row.
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *qsettings_screen;
 static lv_obj_t *quality_pills[4];
 
 static void quality_refresh(void) {
@@ -2560,7 +2656,7 @@ void qobuzpage_init(gui_config_t *cfg, const char *addon_id) {
 	build_list_page(cfg);
 	build_search_page(cfg);
 	build_settings_page(cfg);
-	build_busy_layer();
+	build_busy_layer(cfg);
 	qobuzcache_set_slow_start_cb(on_slow_start);
 	device_state_add_prepare_cb(qobuz_prepare_track);
 	hooks_installed = true;
@@ -2696,6 +2792,7 @@ bool qobuzpage_stop(void) {
 	// until the screens are deleted a few lines down, and every one of them has
 	// to be put back to the grey note before the pixels it points at go.
 	art_drop_pictures();
+	busy_hide();
 	if (busy_layer) {
 		lv_obj_delete(busy_layer);
 		busy_layer = NULL;
@@ -2758,6 +2855,8 @@ bool qobuzpage_stop(void) {
 	prefetch_want_id = 0;
 	prefetch_failed_id = 0;
 	prefetch_failed_ms = 0;
+	prefetch_failed_count = 0;
+	prefetch_urgent_id = 0;
 
 	// Only when nothing of ours survived: with a worker still out there the flag
 	// is what makes it leave at the next check instead of starting another job,

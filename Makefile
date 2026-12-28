@@ -395,4 +395,4 @@ clean:
 # header grew extern "C", a constant still the old one). Including them here is
 # the whole fix; the tree is small enough for the find to run every time.
 # ---------------------------------------------------------------------------
--include $(shell find $(BUILD_DIR) -name '*.d' 2>/dev/null)
+-include $(shell find $(BUILD_DIR)/target $(BUILD_DIR)/host -name '*.d' 2>/dev/null)

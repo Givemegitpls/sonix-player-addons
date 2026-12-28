@@ -87,6 +87,8 @@ static bool page_hooks_installed;
 // of the variable (grid_entry_t.target), as for every other page.
 lv_obj_t *tidal_screen;
 
+static lv_obj_t *tsettings_screen;
+
 // ---------------------------------------------------------------------------
 // the worker
 // ---------------------------------------------------------------------------
@@ -201,11 +203,28 @@ static void submit(const job_t *job) {
 // A spinner in the middle of the screen, no text: understood without reading
 // and needing no translation. The string callers pass is ignored.
 static lv_obj_t *busy_layer;
+static lv_timer_t *busy_timer;
+
+// The veil sits below the header on purpose: while a request is in flight the
+// status bar, the title and the back button stay reachable. A tap on the veil
+// dismisses it, and it also goes away by itself after BUSY_TIMEOUT_MS, so a
+// slow or dead network can never leave the page locked.
+#define BUSY_TIMEOUT_MS 30000
 
 static void busy_hide(void) {
+	if (busy_timer) {
+		lv_timer_delete(busy_timer);
+		busy_timer = NULL;
+	}
 	if (busy_layer) {
 		lv_obj_set_hidden(busy_layer, true);
 	}
+}
+
+static void busy_timeout_cb(lv_timer_t *timer) {
+	(void)timer;
+	busy_timer = NULL; // repeat count 1: LVGL deletes it after this call
+	busy_hide();
 }
 
 static void busy_show(const char *text) {
@@ -213,14 +232,33 @@ static void busy_show(const char *text) {
 	if (!busy_layer) {
 		return;
 	}
+	if (busy_timer) {
+		lv_timer_delete(busy_timer);
+		busy_timer = NULL;
+	}
+	busy_timer = lv_timer_create(busy_timeout_cb, BUSY_TIMEOUT_MS, NULL);
+	if (busy_timer) {
+		lv_timer_set_repeat_count(busy_timer, 1);
+	}
 	lv_obj_set_hidden(busy_layer, false);
 	lv_obj_move_foreground(busy_layer);
 }
 
-static void build_busy_layer(void) {
+static void busy_dismiss_cb(lv_event_t *e) {
+	(void)e;
+	busy_hide();
+}
+
+static void busy_screen_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	busy_hide();
+}
+
+static void build_busy_layer(gui_config_t *cfg) {
+	int top = settingsrow_content_top(cfg);
 	busy_layer = lv_obj_create(lv_layer_sys());
-	lv_obj_set_size(busy_layer, lv_pct(100), lv_pct(100));
-	lv_obj_set_pos(busy_layer, 0, 0);
+	lv_obj_set_size(busy_layer, lv_pct(100), cfg->screen_height - top);
+	lv_obj_set_pos(busy_layer, 0, top);
 	lv_obj_set_style_bg_color(busy_layer, lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(busy_layer, LV_OPA_50, 0);
 	lv_obj_set_style_border_width(busy_layer, 0, 0);
@@ -229,8 +267,10 @@ static void build_busy_layer(void) {
 	lv_obj_set_hidden(busy_layer, true);
 	lv_obj_set_flex_flow(busy_layer, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(busy_layer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_clickable(busy_layer, true);
+	lv_obj_add_event_cb(busy_layer, busy_dismiss_cb, LV_EVENT_CLICKED, NULL);
 
-	// White rather than the theme colour: the veil under it is 50% black over
+	// White rather than the theme colour: the veil underneath is 50% black over
 	// any page, so the background here is dark in both themes.
 	lv_obj_t *spin = spinner_create(busy_layer, &icon_loader_big);
 	lv_obj_set_style_image_recolor(spin, lv_color_white(), 0);
@@ -930,6 +970,12 @@ static void job_result_taken(void) {
 	pthread_mutex_unlock(&job_lock);
 }
 
+static bool tidal_page_active(void) {
+	lv_obj_t *active = lv_screen_active();
+	return active == tidal_screen || active == list_screen || active == search_screen || active == login_screen ||
+		   active == tsettings_screen;
+}
+
 static void job_done_cb(void *user) {
 	(void)user;
 	// Before reading any result_*: from here on the worker is held and nothing
@@ -952,7 +998,9 @@ static void job_done_cb(void *user) {
 		if (job_is_list(result_kind)) {
 			list_nav_drop();
 		}
-		gui_notify_popup(result_error);
+		if (tidal_page_active()) {
+			gui_notify_popup(result_error);
+		}
 		page_loading = false;
 		job_result_taken();
 		return;
@@ -991,7 +1039,7 @@ static void job_done_cb(void *user) {
 		// from outside, the history looks at which screen is active, and must
 		// see it as it was before the change.
 		list_nav_commit();
-		if (lv_screen_active() != list_screen && result_from == 0) {
+		if (tidal_page_active() && lv_screen_active() != list_screen && result_from == 0) {
 			switch_screen(list_screen);
 		}
 		break;
@@ -1003,7 +1051,7 @@ static void job_done_cb(void *user) {
 		page_loading = false;
 		page_more = (result_count - result_from == TIDAL_PAGE_LIMIT) && result_count < TIDAL_MAX_HELD;
 		list_nav_commit();
-		if (lv_screen_active() != list_screen && result_from == 0) {
+		if (tidal_page_active() && lv_screen_active() != list_screen && result_from == 0) {
 			switch_screen(list_screen);
 		}
 		break;
@@ -1191,7 +1239,36 @@ static bool prefetch_quit;
 // before going at the same id again.
 static long prefetch_failed_id;
 static uint32_t prefetch_failed_ms;
+static int prefetch_failed_count;
+// Set by prefetch_urgent() under prefetch_lock: an explicit play request
+// bypasses the failure backoff once, so pressing play again never waits out
+// the watchdog's pause.
+static long prefetch_urgent_id;
 #define PREFETCH_RETRY_MS 4000
+#define PREFETCH_RETRY_MAX_MS 60000
+
+// Repeated failures of the same track (dead network or proxy) back off from
+// 4 s to a minute instead of being retried every few seconds forever.
+static int prefetch_retry_delay_ms(void) {
+	int shift = prefetch_failed_count <= 1 ? 0 : prefetch_failed_count - 1;
+	if (shift > 4) {
+		shift = 4;
+	}
+	int delay = PREFETCH_RETRY_MS << shift;
+	return delay > PREFETCH_RETRY_MAX_MS ? PREFETCH_RETRY_MAX_MS : delay;
+}
+
+static void note_prefetch_failure(long id) {
+	if (prefetch_failed_id == id && prefetch_failed_count > 0) {
+		if (prefetch_failed_count < 100) {
+			prefetch_failed_count++;
+		}
+	} else {
+		prefetch_failed_id = id;
+		prefetch_failed_count = 1;
+	}
+	prefetch_failed_ms = lv_tick_get();
+}
 
 static void *prefetch_main(void *arg);
 
@@ -1269,13 +1346,14 @@ static void prefetch_urgent(const char *wanted_path) {
 
 	pthread_mutex_lock(&prefetch_lock);
 	prefetch_want_id = wanted;
+	prefetch_urgent_id = wanted;
 	pthread_cond_broadcast(&prefetch_ready);
 	pthread_mutex_unlock(&prefetch_lock);
 }
 
-// Prefetch of one list track while another plays: manifest, download, and the
-// sidecar files (tags and cover), so everything is ready by the time its turn
-// comes.
+// Prefetch of one list track while another plays: manifest, audio download,
+// then the sidecar files (tags and cover) so playback is not delayed by the
+// cover request.
 static bool prepare_track(const tidal_track_t *track, char *path, size_t size) {
 	// On the heap, not the stack: the struct carries the signed segment URLs
 	// and runs to just under three kilobytes, which is a lot on a service
@@ -1319,11 +1397,13 @@ static bool prepare_track(const tidal_track_t *track, char *path, size_t size) {
 		fprintf(stderr, "tidal: WARNING real name '%s' but the queue expects '%s'\n", path, guessed);
 	}
 
-	// The real MIME type from the manifest, not the guessed one: a FLAC
-	// stitched back together from segments carries no tags of its own, and
-	// these sidecars are all the player will have to read.
-	tidalcache_write_sidecars(track->id, stream->mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, track->cover);
+	// Metadata and cover after the audio download has started: the cover is
+	// another network request and must not delay playback. The real container
+	// from the manifest names the sidecars: a FLAC stitched back together from
+	// segments carries no tags of its own. A failed cover does not stop the
+	// track.
+	tidalcache_write_sidecars_for_stream(track->id, stream, track->title, track->artist, track->album,
+										 track->album_id, track->track_number, track->cover);
 	free(stream);
 
 	// Prefetched tracks count too: they occupy the card, which is what the
@@ -1375,20 +1455,13 @@ static void do_play(int index) {
 		return;
 	}
 
-	// Only the MIME type is still needed from the manifest, and everything
-	// after this takes a while: holding three kilobytes through the queue
-	// build would be three kilobytes wasted.
-	char mime[sizeof(stream->mime)];
-	snprintf(mime, sizeof(mime), "%s", stream->mime);
-	free(stream);
-
 	// One more track in the cache; it prunes itself from time to time.
 	tidalcache_note_played(path);
 
-	// Tags before starting playback: that is when device_state reads the
-	// metadata, and a moment later would be too late.
-	tidalcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, NULL);
+	// Tags just after audio starts, before playback is queued: that is when
+	// device_state reads the metadata, and a moment later would be too late.
+	tidalcache_write_sidecars_for_stream(track->id, stream, track->title, track->artist, track->album,
+										 track->album_id, track->track_number, NULL);
 
 	// --- the queue: the whole list, not only what has downloaded ------------
 	//
@@ -1425,16 +1498,18 @@ static void do_play(int index) {
 	}
 
 	if (queued_count == 0) {
+		free(stream);
 		return;
 	}
 
 	// Tags for the whole queue, right away. They are text files of a few dozen
-	// bytes and cost nothing (no covers here: those are downloads and arrive
-	// with the track). Without them the Queue page would show the track id
-	// instead of the title for everything not yet downloaded.
+	// bytes and cost nothing (no covers here: each cover is another download
+	// and arrives after its track's audio starts). Without them the Queue page
+	// would show the track id instead of the title for everything not yet
+	// downloaded.
 	for (int i = 0; i < queued_count; i++) {
 		if (i == start) {
-			continue; // already written, and with the real MIME type
+			continue; // already written, and with the real container name
 		}
 		const tidal_track_t *t = &queued_tracks[i];
 		tidalcache_write_sidecars(t->id, expected, t->title, t->artist, t->album, t->album_id, t->track_number, NULL);
@@ -1442,11 +1517,13 @@ static void do_play(int index) {
 
 	device_state_play_list(path_ptr, queued_count, start);
 
-	// The cover now, with the music already playing: it is a download and not
-	// worth delaying the first note for. It goes before the player opens on
-	// purpose, so the image is already there when the page appears.
-	tidalcache_write_sidecars(track->id, mime, track->title, track->artist, track->album, track->album_id,
-							  track->track_number, track->cover);
+	// The cover last, with the music already playing: it is another download
+	// and not worth delaying the first note for. It goes before the player
+	// opens on purpose, so the image is already there when the page appears; a
+	// failed cover does not stop the track.
+	tidalcache_write_sidecars_for_stream(track->id, stream, track->title, track->artist, track->album,
+										 track->album_id, track->track_number, track->cover);
+	free(stream);
 
 	gui_post(play_started_async, NULL);
 
@@ -1587,12 +1664,24 @@ static void *prefetch_main(void *arg) {
 			break;
 		}
 		long id = prefetch_want_id;
+		// An explicit play request gets its turn at once, without the failure
+		// pause the watchdog obeys.
+		bool urgent = prefetch_urgent_id == id;
+		if (urgent) {
+			prefetch_urgent_id = 0;
+		}
 		pthread_mutex_unlock(&prefetch_lock);
+		if (urgent) {
+			prefetch_failed_id = 0;
+			prefetch_failed_count = 0;
+			prefetch_failed_ms = 0;
+		}
 
 		// A track that just failed is not retried at once: the watchdog would
 		// requeue it every second, hammering Tidal sixty times a minute for the
 		// same answer.
-		if (id == prefetch_failed_id && lv_tick_get() - prefetch_failed_ms < PREFETCH_RETRY_MS) {
+		if (id == prefetch_failed_id &&
+			lv_tick_get() - prefetch_failed_ms < (uint32_t)prefetch_retry_delay_ms()) {
 			usleep(300 * 1000);
 			continue;
 		}
@@ -1610,8 +1699,7 @@ static void *prefetch_main(void *arg) {
 			// Not in the queue being played: wait for the watchdog to
 			// recompute rather than download for the previous queue.
 			fprintf(stderr, "tidal: %ld is not in the list we know, not downloading it\n", id);
-			prefetch_failed_id = id;
-			prefetch_failed_ms = lv_tick_get();
+			note_prefetch_failure(id);
 			pthread_mutex_lock(&prefetch_lock);
 			if (prefetch_want_id == id) {
 				prefetch_want_id = 0;
@@ -1645,10 +1733,10 @@ static void *prefetch_main(void *arg) {
 		bool ok = prepare_track(&track, next_path, sizeof(next_path));
 		if (!ok) {
 			fprintf(stderr, "tidal: %ld does not download: %s\n", track.id, tidalcache_last_error());
-			prefetch_failed_id = id;
-			prefetch_failed_ms = lv_tick_get();
+			note_prefetch_failure(id);
 		} else if (prefetch_failed_id == id) {
 			prefetch_failed_id = 0;
+			prefetch_failed_count = 0;
 		}
 
 		// Either way this request is done: the watchdog recomputes on its next
@@ -2701,7 +2789,6 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 // choice between alternatives in this interface, and sign-out as a row.
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *tsettings_screen;
 static lv_obj_t *quality_pills[4];
 
 static void quality_refresh(void) {
@@ -3024,7 +3111,12 @@ void tidalpage_init(gui_config_t *cfg, const char *id) {
 	build_search_page(cfg);
 	build_settings_page(cfg);
 	build_login_page(cfg);
-	build_busy_layer();
+	build_busy_layer(cfg);
+	lv_obj_add_event_cb(tidal_screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(list_screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(search_screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(login_screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	lv_obj_add_event_cb(tsettings_screen, busy_screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	tidalcache_set_slow_start_cb(on_slow_start);
 
 	// "Can this file play right now?". Added, not set: device_state keeps a
@@ -3092,6 +3184,7 @@ bool tidalpage_stop(void) {
 	// owns, so nothing else will ever take it away.
 	popover_close();
 	confirm_close();
+	busy_hide();
 	if (busy_layer) {
 		lv_obj_delete(busy_layer);
 		busy_layer = NULL;
@@ -3223,6 +3316,8 @@ bool tidalpage_stop(void) {
 	prefetch_want_id = 0;
 	prefetch_failed_id = 0;
 	prefetch_failed_ms = 0;
+	prefetch_failed_count = 0;
+	prefetch_urgent_id = 0;
 	queued_count = 0;
 	waiting_for_track = false;
 

@@ -1126,3 +1126,680 @@ GPL-3.0). They draw everything themselves (no art assets), so the port is small:
 - Leaving is the shell's back arrow (top-left); the games do not hide it, and
   `"unload": "leave"` unloads them. Verified in the simulator: both render,
   open/stop, and re-open; `settings.ini` appears only after a game over.
+
+## Fork mining: where the reader/apps/services code lives (2026-12-26)
+
+- **Books/PDF:** `lilblock1/Sonix-Books`, branch `codex/common-book-formats`
+  (plus `reading-overhaul`, `codex/named-bookmarks-notes`,
+  `codex/offline-dictionary`). Has `tools/native-reader/booktool.c` + `build.py`
+  + `sources.json`: static helper with MuPDF 1.28.6, libarchive 3.8.11,
+  libmobi 0.12; per-request process, 16 MiB MuPDF heap, 45 s deadline, 128 MiB
+  file / 4096 pages, PNG page <= 960x1280. Client `src/system/ebook/ebook_native.c`
+  speaks protocol `BK01` over a pipe; `ebookformats.c`/`ebook_plain.c` cover
+  TXT/FB2/etc. Branch says R1-only and `hardware_tested:false`; adapt paths
+  (sdpackages -> addon dir/assets) and rebuild for glibc 2.16. MuPDF is AGPL.
+  Text-only alternative: `randomseasons-dev/random-hibyR1-sonix-firmware`
+  `r1-fork` (`booksrc.c`, `mobi.c`, `textconv.c`; FB2/TXT/HTML/MOBI/AZW3, no PDF).
+- **Reader extras:** `butterflysilver/sonix-player` `feature/rsvp-reading-mode`
+  (`ebookrsvp.c`) and `kids/v1.3.4` Read Along; `Mohsin241002/sonix-player`
+  `feature/epub3-audio` (EPUB narration); `lilblock1` `readingkeys.c` captures
+  reading keys before music remap/double-click/hold.
+- **Apps/games:** `Simplyph0/sonix-plus` main (games/ calculator/terminal);
+  `Drane22/Ribbon-UI` `src/gui/arcade/game_*.c`; `mr-f0xx/sonix-player-tempotec-v1`
+  main (notes, calculator, pet); `RelxNoSmoke/sonix-player` main (6-mode
+  calculator, photo gallery, SQLite dictionary); `davidcharles283-collab/sonix-player`
+  (Crossy Road, calculator). `CookieCaptainD/sonix-player`
+  `feat/gearboy-game-art` patches `gearboypage.c` for GB/GBC cover art.
+- **Services:** SoundCloud in CookieCaptainD `feat/soundcloud-17` (OAuth app
+  keys, ~9k lines); Jellyfin/Plex in `thwonp/sonix-plorp` (and `prasenjit-mitra`
+  subsonic-streaming); Audiobookshelf in `pborges/sonix-player` `abs-client`,
+  `yetisoldier/sonix-audiobooks` (0.6.2), `taylorbird` `feat/audiobookshelf`.
+- **Core, not an addon as-is:** tracker/MIDI decode, SACD ISO, AirPlay/Google
+  Cast, A/B loop, workouttimer/noise generator (deep audio/power hooks), cover
+  fetch/search (coverloader/library), visualisers, app lock, podcasts.
+
+## Fork provenance and the books helper (2026-12-26)
+
+- **Owner rule:** anything pulled from a fork must say where it came from.
+  Every imported source file starts with `// Source: <owner>/<repo>, branch
+  <branch>, commit <sha>; adapted for <addon>: ...`; each addon README.txt has
+  a SOURCE section in both English and Russian, plus NOTICE.md where relevant;
+  docs/ADDONS.md keeps the repository/branch/commit map. Never import a fork
+  file without that trail.
+- **`make` vs `make target`:** the first Makefile goal is `lvgl`; scripts must
+  use `make target` / `make host` explicitly (existing behaviour).
+- **Native helper builds live under `build/native-books/`.** The root Makefile
+  dependency include must only scan `build/target` and `build/host` (fixed
+  2026-12-26): MuPDF source trees under build contain `.d` doc files that
+  otherwise break the parse. `books/addon.mk` builds `books/assets/bin/` with
+  `books/tools/native-reader/build.py`; cmake comes from `uvx cmake` when the
+  host has no cmake. `--target target`/`host`; work dir is shared, so never
+  run two native builds at once.
+- **Books reader source:** `lilblock1/Sonix-Books` `codex/common-book-formats`
+  `3b450a4a35`; addon-local store is `books/src/system/ebook/bookstore.*`
+  (state.ini + hex values), addon dir precedence via `-iquote books` (player
+  still has older ebook headers of the same paths). `settingsrow_heading` is
+  supplied by `books_extra.c`; `books_text()` covers two keys missing from
+  this player's language files. Side buttons use the Gravity evdev grab
+  pattern (not player key hooks).
+- **SoundCloud:** CookieCaptainD `feat/soundcloud-17` `7010f05cc`/`30ad720185`;
+  requires the player `http_stream_open(st,url,opts)` with `http_stream_opts_t`
+  (`extra_headers` first hop only); API 2 unifies the old three-argument
+  signature, removes `_ex`, all addons are rebuilt against API 2 and
+  `exports.list` regenerated (`tools/addon_exports.sh` after `make target` in
+  the player, then relink the player once more).
+- **Subsonic update:** Rekkod-Tree `main` `1db1fa8cc3` (`subsonicsync`,
+  star/scrobble/playlist) + siesta5787 `main` `c79aeec65f` (`subsonicdl`,
+  permanent files in `<card>/Subsonic/`, not cache). New addons/games from
+  Simplyph0 `main` `4b7dce0e3c`, davidcharles283 `feat/crossy-road`
+  `ac3486cbdb`, Drane22/Ribbon-UI `main` `8924aee684`, CookieCaptainD
+  `feat/gearboy-game-art` `4ca75e0788`. None of the new addons are in
+  `RELEASE_ADDONS` yet; device run needed first.
+
+## API 2 coordination with the OS branch (2026-12-26)
+
+- OS worktree: `/home/alex/Projects/own/tempotec-v3-main-wt` (separate clone,
+  session `ses_d4c62cbeaffeEsG8u7lboRH9gU`), branch `upstream-1.3.4` (0.7.0).
+  It carries the API 2 player changes; commit/pack there is the owner's step.
+- Collab patch `/tmp/opencode/abi2-http.patch` was generated against that
+  clone's staged index (upstream-1.3.4 after merge v1.3.4, without its
+  Books/SD changes) and applied cleanly there; it excludes `exports.list`
+  (regenerated in docker: `sonix-player/docker/build.sh regen-exports`).
+- Building addons against the new player without touching the submodule:
+  `make PLAYER_DIR=/home/alex/Projects/own/tempotec-v3-main-wt/sonix-player target`
+  (same for `host`, `check-abi`, `check-exports`). All pass against it.
+- Upstream 1.3.4 renamed `settingsrow_toggle_slider_expanded()` to
+  `settingsrow_toggle_expanded()`; `quiz/quiz.c` uses the new name, so it
+  needs a player tree newer than the old submodule pin to compile.
+- Firmware artifact sha256 `0bd09f2896a1ff4aa36005cbc6095c59408dc296b8fc3a7ee807a7a0663c7c86`
+  (`sonix-packer/out/v3_analog.upt`, 55.8 MB); `check-abi` glibc 2.16,
+  `check-exports` matches.
+
+## Games feedback and hexagon (2026-12-27)
+
+- Device feedback: keep/release `mines`, `snake`, `crossyroad`, `breakout`,
+  `airhockey`; `sudoku`, `words`, `blocks`, `arcade` are not picked.
+  `RELEASE_ADDONS` in `.github/workflows/addons.yml` now has the five games
+  (`airhockey` replaced `rally`).
+- `rally/` was renamed to `airhockey/` (id, filenames kept `rally.c/.h` for
+  upstream provenance; highscore key `airhockey`; AI predicts intercept from
+  live ball trajectory including wall reflections, starts defending at serve).
+- New tiles generated with the player's `tools/make_icon.py` (140x140 RGBA):
+  `mines`, `snake`, `breakout`, `airhockey`, `hexagon`; wording in NOTICE.md
+  says the icon is drawn, not copied from the fork.
+- New addon `hexagon/` — original Super Hexagon-style game with an iPod-style
+  click-wheel ring below the arena (wheel constants/scale/atan2 drag adapted
+  from `ipod/ipodmode.c`, Rage-os GPL-3.0); score = survival time, best in
+  `settings.ini`; built target/host, ABI/exports clean, not yet on device and
+  not in `RELEASE_ADDONS`.
+- `quiz/quiz.c` now calls `settingsrow_toggle_expanded` (upstream 1.3.4 name).
+
+## Updating firmware and addons on the device (2026-12-27)
+
+- The device on the card: `adb` serial `0123456789ABCDEF`, card `/mnt/sd_0`.
+- Flash: push `sonix-packer/out/v3_analog.upt` (from
+  `/home/alex/Projects/own/tempotec-v3-main-wt`) to `/mnt/sd_0/v3_analog.upt`
+  (backup the old one first), verify sha256, `adb shell 'echo recovery > /proc/jz/reset/reset'`,
+  wait ~75 s for adb; check `OS_version` in `/usr/resource/sonix/components/system-info.json`.
+  Device went 1.3.3 -> 1.3.4/a31915af (API 2); `/data` and card untouched.
+- Addon push: copy only `addon.json`, `addon.so`, `icon.png`, `README.txt` and
+  `assets/` from `build/Addons/<id>/`; never copy `soundcloud/settings.ini` or
+  `yandex/settings.ini` from the build over the card (they are shipped defaults
+  and would overwrite user data). Remove old `Addons/rally/` after rename.
+- Restart the player to rescan the card: `adb shell killall sonix_player`
+  reboots the board (~15-60 s adb gap), then `addon:` lines in
+  `/mnt/sd_0/.local/sonix_player.log` show loaded tiles.
+
+## Player proxy hooks (2026-12-27, OS branch)
+
+- New firmware `v3_analog.upt` in `/home/alex/Projects/own/tempotec-v3-main-wt/sonix-packer/out/`:
+  1.3.4/6c4c374e, sha256 `075d9a7a7478cd8a862d37fd9087aa1831be86e7951a24911f6cd3eb6488fa4b`.
+  API stays 2, so addons need no rebuild.
+- New exported symbols (exports.list 490-492, `src/system/net/http.h`, `net/socks5.c/h`):
+  `bool http_proxy_set(const char *url)` (`socks5://`/`socks5h://host:port`, runtime only),
+  `void http_proxy_clear(void)`, `bool http_proxy_active(void)`. All player HTTP(S) goes
+  through SOCKS5 CONNECT when set; localhost/127.*/::1/.local bypass; fail-closed
+  (`http_proxy_failed`, no direct fallback). A WG addon must run a local SOCKS5 helper
+  and call `http_proxy_clear()` + stop/join it in `stop()`.
+- Device was on 1.3.4/a31915af at last update; `check-exports` against the new tree passes.
+
+## WireGuard addon (2026-12-27)
+
+- `wireguard/` — original addon in `wireless` section, no `unload: leave`;
+  config `<card>/WireGuard/wg0.conf`; helper `windtf/wireproxy` master
+  `e00074911d2e8b23bac6b74703fa1a2b522cff2b` (ISC), Go `go1.25.7`, static
+  `linux/mipsle` built by `wireguard/tools/build-helper.py` into
+  `wireguard/assets/bin/` (ignored, never committed; `addon.mk` runs it and
+  falls back to downloading pinned Go if PATH has no Go >= 1.26).
+- wireproxy supports wg-quick INI via root `WGConfig = <path>`; addon writes a
+  mode-0600 temp wrapper with `[Socks5] BindAddress = 127.0.0.1:1080`, calls
+  `http_proxy_set("socks5://127.0.0.1:1080")` when the port answers, clears on
+  failure/stop; `stop()` clears proxy first, SIGTERM/wait/SIGKILL/waitpid.
+- Leaving the page does not stop the tunnel (needed by other addons); only the
+  toggle or addon unload stops it. Needs firmware with `http_proxy_*` exports
+  (1.3.4/6c4c374e); not yet on device, not in RELEASE_ADDONS.
+
+## Device state (2026-12-27 ~03:41)
+
+- Flashed `1.3.4/25c85028` (upt sha256 58aa7bc7…, player 984f2f4b…); this
+  firmware carries `http_proxy_*`, `topbar_refresh_radios`, `icon_vpn_status`.
+- `wireguard` addon installed at `/mnt/sd_0/Addons/wireguard/` (addon.so,
+  icon, README, assets/bin/wireproxy); owner's config copied unread to
+  `/mnt/sd_0/WireGuard/wg0.conf`. Tile loads from Settings → Wireless; toggle
+  starts the tunnel and the VPN key indicator appears in the status bar.
+
+- **WG helper must be built with Go 1.25.x, NOT 1.26+**: Go 1.26/1.27
+  `crypto/rand` pulls `crypto/internal/fips140/drbg.memory` (32 MiB
+  `.noptrbss`); on the 57 MiB board the kernel kills any such binary at once
+  (`Killed`, rc 137, even `--version`). Go 1.25.7 builds wireproxy unchanged
+  after lowering `go.mod`'s go directive to 1.25.0 (the script does this).
+  wireproxy's Go 1.27 binary also exits `helper exited` in the addon for the
+  same reason.
+- The board boots with `lo` down and no 127.0.0.1 address (only wlan0);
+  `wireguard` worker brings `lo` up (ioctl SIOCSIFADDR/SIOCSIFNETMASK/SIOCSIFFLAGS)
+  before binding the SOCKS5 listener, otherwise bind fails with
+  `cannot assign requested address`. Wi-Fi itself only comes up via
+  `/sbin/wifi_on.sh` + udhcpc after a reboot here.
+- Manual helper test with the real card config (never printed): runs with
+  ~6.5 MB RSS on Go 1.25.7 and listens on 127.0.0.1:1088.
+
+## Hexagon landscape + music (2026-12-27)
+
+- `hexagon` dropped the click wheel: landscape layout on the portrait 320x480
+  panel (logical top = physical right, logical left = physical top half),
+  overlay/buttons rotated with `lv_obj_set_style_transform_rotation(..., 900)`
+  + pivot 50%; arena is a full circle radius `min(w,h)/2 - scale(10)`; world
+  and player angles start at `VIEW_ROT = PI/2`.
+- A full-screen clickable `touchpad` under the overlay/buttons takes taps:
+  physical top half = turn counter-clockwise, bottom = clockwise; a short tap
+  is at least `TURN_TAP_MIN` 30°, holding turns at `TURN_SPEED` 2.6 rad/s.
+- Music: `audio_play()` / `audio_pause()` / `audio_resume()` / `audio_stop()`
+  from `src/system/audio/audio.h` (all exported). Worker thread scans
+  `Addons/hexagon/music` else `<card>/Music` (reservoir sample one path, 768
+  byte buffer, extensions mp3/flac/ogg/m4a/m4b/mp4/dsf/dff/opus/wv/ape/aac/wav/
+  aif/aiff/alac), UI calls `audio_play`; does not touch a track already
+  playing; own track pauses/resumes with game and stops on addon stop; music
+  toggle stored as `music` in settings.ini. `audio_take_completion()` advances
+  tracks.
+- Installed on card; HUD score label removed (score/best in status card).
+
+## YouTube Music addon (2026-12-27)
+
+- `youtubemusic/` ported by subagent from `trianayulianto/sonix-ap80` main
+  `be54bfd15e356512c387aefed83d00f074f52f0a` (same blobs in
+  `Fos4ity/sonix-ap80` ap80 `36ab20d700`), GPL-3.0. Anonymous search /
+  releases / albums / artists / playlists / Start Mix / playback;
+  optional device-code OAuth with own `client_id`/`client_secret` in
+  `Addons/youtubemusic/settings.ini`, session in `session.ini` (0600).
+- Cache `<addon>/cache/`, writes paced with `common/cardpace`; downloads use
+  `http_stream_open` + `http_stream_wake` cancellation, remuxed to AAC ADTS /
+  Opus Ogg (`mp4adts`, `webmogg`, `mp4flac` bundled). `listart` for covers,
+  `audio_play` for playback. Not in RELEASE_ADDONS; needs device test.
+- Build target/host clean; check-abi/check-exports pass.
+
+## Hexagon Open Hexagon mechanics (2026-12-27)
+
+- Difficulty is OHex-derived but lowered: speedMult 1.15 +0.06/20s max 2.4
+  (start speed = old 40 px/s, max ~83.5 px/s), delayMult 1.25 -0.005/inc min
+  0.80, wall interval = (wall_thick/speed)*6.3*delayMult clamped 0.35..2.4 s;
+  background spin 0.04 +0.02/inc max 0.35 (mapped *1.6 rad/s) with direction
+  flip each increment; walls no longer rotate (`WALL_ROT = VIEW_ROT`), only
+  background grid; walls store their spawn speed like OHex.
+- Music affects gameplay via beatPulse: on each beat (60/BPM s) orbit radius
+  expands by 12% (OHex uses ~22%; reduced) and decays at 0.9 fraction/s; BPM
+  parsed from Vorbis `BPM=`/`TEMPO=` or ID3 `TBPM` on the music worker, fallback
+  `bpm` in hexagon settings.ini (default 140). Music speed/pitch is not changed
+  (OHex only scales it with difficultyMult^0.12, a level-select setting).
+- `youtubemusic` is a streaming service: `"service": true` + owns_paths/
+  cache_path (`Addons/youtubemusic/cache/`) and `sonix_addon_service_entry`
+  (`ytmservice.c`: cache hooks, favourites/playlists mirror via ytmsync,
+  downloading/network, clear_on_exit/wipe, open_album; badge NULL). Because
+  services are not unloaded offstage, `unload: leave` stays but the page
+  remains loaded like subsonic/yandex. Needs the player firmware with raised
+  `SERVICE_MAX` (port agent changed 16 / DECLARED_MAX 32) before testing;
+  current device image 25c85028 still has 8 and the app-only manifest.
+- Hexagon music fixes (2026-12-27): pick tracks via `library_for_each(
+  LIBRARY_LIST_TRACKS, ...)` (reservoir sample) instead of walking `<card>/Music`
+  (walk took ~76 s); addon `music/` folder still wins. Music now starts when
+  audio is stopped OR paused (only an already-PLAYING track is left, and own
+  music starts after it ends). Beat pulse raised to 22% radius, decay 0.72/s.
+  Sampled user FLACs (Gorillaz, SOAD, FEVER 333) have no BPM/TEMPO/TBPM tags,
+  so fallback 140 is used; true sync needs a player audio-level/beat export.
+
+## Device 228e3e33 + youtube (2026-12-27 ~06:43)
+
+- Flashed `1.3.4/228e3e33` (upt sha 15ffdc2b…, player f7bd9bc9…): adds
+  `audio_get_level()` / `audio_get_low_level()` (0..1000 RMS + 120 Hz lowpass,
+  15 ms windows, pre-volume, atomic, 0 paused/external/DoP), plus
+  `SERVICE_MAX 16`/`DECLARED_MAX 32` so yandex/zvuk register again.
+- Hexagon deployed with live beat detector (`audio_get_low_level` onset
+  detection; BPM fallback unused while live audio plays) and library-index
+  music pick; check log for addon loaded.
+- `youtube/` installed on the card (icon generated, docs/ADDONS updated,
+  `service: true`, cache Addons/youtube/cache/, proxy socks5h://127.0.0.1:2080,
+  client list visionos,…). `adb reverse tcp:2080 tcp:2080` set for testing
+  while USB is attached; without a listener on device 2080 it fails closed.
+  `piped` and `youtubemusic` files remain in repo but are not on card/released.
+
+## YouTube streaming Opus + wireproxy memory caps (2026-12-27)
+
+- Problem measured on device: every Opus track showed ~18 s and stopped at
+  the partial EOF; later background prefetch of a 17.6 MB track pushed
+  wireproxy RSS 8.7->13 MB and OOM-killer killed processes (player signal 9 ->
+  launcher reboot). Also auto-advance could receive a still-growing file via
+  `ytcache_start()`'s `growfile_is_growing` fast path and cut short at 409 KB.
+- Player change: `opusdec_open(filepath, growfile_t *growing)` opens growing
+  Ogg Opus with `op_open_callbacks` and non-seekable callbacks (`seek=NULL`;
+  opusfile decides seekability once at open). Duration comes from sidecar
+  `<file>.tags` `duration=<seconds>` (`growing_duration_frames`); ordinary
+  files still use `slim_open`/`op_open_file` + `op_pcm_total`. `decode.c` sets
+  `dec->growing`; `decoder_seek_supported()` is false for growing Opus and
+  `audio.c` ignores seeks for it. Host growtest: sample.opus.ogg fed in 32 KB
+  pieces decoded all 10,226,568 frames (213.05 s), seekable=0.
+- `youtube/ytcache.c`: Opus starts after `YTCACHE_PREBUFFER_BYTES` 128 KB
+  (`pump_any(d, 128KB, &finished)`), then download thread continues; AAC stays
+  full-download. `write_sidecar_duration` before download; full sidecars carry
+  `duration=`; `ytpage.c` accepts growing/downloading only for `.opus`.
+- `wireguard/tools/build-helper.py`: Go refuses `-overlay` replacements under
+  GOMODCACHE, so it runs `go mod vendor` and overlays vendor copies. Patches:
+  wireguard-go `conn/conn.go` IdealBatchSize 128->8, `queueconstants_default.go`
+  QueueOutbound/Inbound 1024->64, QueueHandshake 1024->16, wireproxy
+  `routine.go` `bufferpool.NewPool(256 * 1024)` -> `4 * 1024`; build uses
+  `-mod=vendor`. `wireguard.c` sets helper `/proc/<pid>/oom_score_adj` 1000
+  and `GOMEMLIMIT=2MiB` (was 4MiB); existing monitor clears proxy on helper
+  death. 4KB SOCKS5 writes matter: the kernel 3.10.14 `tcp_sendmsg` order-3
+  (`sk_page_frag_refill`, 32KB) allocation invokes oom-killer even with ~6MB
+  free; with 32KB writes it killed helper at ~1.5MB downloaded, with 4KB
+  writes a 2.4MB Opus stream completed (wireproxy RSS peak ~7MB, player
+  survived, no OOM; audio 2:09/2:51 shown, file complete 44s at 54KB/s).
+- Firmware `1.3.4/1f4b607d` (sha `8ed70653…`) flashed to device 2026-12-27:
+  growfile Opus, YouTube streaming, wireguard 4KB/2MiB addon, tetris (blocks
+  renamed/icon/axis gestures/1.2^level gravity) deployed on card; device
+  boot log shows `addon: tetris`, wireguard and youtube. Device survived the
+  earlier order-3 OOM via helper `oom_score_adj=1000` (no reboot).
+
+## Streaming order: audio first, then tags/cover; drop_caches (2026-12-27)
+
+- Final audio-first rule (user): start audio as fast as possible, then write
+  tags sidecar and fetch cover. No streaming addon fetches cover/meta before
+  its audio starts; a failed cover never blocks audio; do not start many audio
+  downloads at once (shared `streamturn`/one worker). Cover requests are
+  serialized per addon (cover mutex or dedicated cover thread) and list covers
+  are deferred while a fetch/stream is active where applicable.
+- `youtube`: `stream_and_cache()` resolves stream -> drops clean page cache
+  (`ytcache_drop_page_cache()` writes `1` to `/proc/sys/vm/drop_caches`, host
+  no-op, logs `ytcache: page cache dropped`) -> `ytcache_start()`; after
+  prebuffer returns it writes tags (`write_sidecars(..., NULL, duration)`),
+  `do_play_list` queues playback and `play_started_async`, then fetches cover
+  (`write_sidecars(..., cover)`) post-start; `prepare_track` fetches cover
+  after its audio download starts. Log order verified earlier:
+  `youtube: ... via visionos` -> `ytcache: page cache dropped` -> `growfile:
+  following ...`.
+- `youtube` range-first (same evening): device test of `fbJiRfIp_cU` showed a
+  full-range googlevideo stream throttled to ~2.3 KB/s, cut at 393 KB, while
+  the same URL's 512 KB Range GETs finished the rest at ~76 KB/s (complete
+  2.5 MB in 198 s average 12 KB/s). `ytcache` now starts with bounded 256 KB
+  Range GETs (`YT_RANGE_FIRST=1`, `YT_RANGE_CHUNK 256 KB`) so the first chunk
+  feeds the 128 KB Opus prebuffer; old full-range path kept behind macro 0.
+- `youtubemusic` got the same range-first 256 KB scheme plus next-client retry
+  on 403/429. `yandex`/`zvuk` now fetch in 4 MB closed Range windows (fork
+  intent; resumes after drops; avoids splicing if server ignores Range).
+  Player `http.c` `stream_open_once()` now accepts a 206 not starting at byte
+  0 when the caller sent a `Range:` header (previously rejected, forcing the
+  addon 4 MB `http_request` buffer fallback); other callers still refuse
+  partial 206 as before. New firmware `1.3.4/896c4c8d` (upt sha
+  `866d4c2bb66c90f9b559f8e716c6aca949fec9488771e47c4d2fcce6fe6f1adb`,
+  build `271220261934`) packed and flashed 2026-12-27; old upt kept as
+  `v3_analog.upt.bak-1f4b607d`. `yandex`/`zvuk` updated addon.so pushed before
+  the flash so they load with the new player at boot.
+- Subagents audio-first changes:
+  - `qobuz`, `tidal`: cache_start first, tags right after, playback queued,
+    then cover (post-start); cover mutex; tidal keeps real-extension sidecar
+    helper; README updated.
+  - `subsonic`: cache_start first, tags local + cover on serialized background
+    cover thread (`subsoniccache.c`), permanent downloads cover after audio;
+    `soundcloud`: cache_start -> tags -> serialized background cover thread
+    (`soundcloudcache.c`); README/NOTICE.
+  - `yandex`, `zvuk`: `yandexcache/zvukcache` split `write_tags()` /
+    `write_cover()`; play worker starts audio and posts result first, then
+    tags + serialized cover; metadata detail fetch deferred post-audio; list
+    cover deferral kept; yandex README.
+  - `youtubemusic`: cache_start first, tags after audio, cover after
+    playback; dedicated cover mutex; `piped`: audio download first, tags+cover
+    on completion under one worker; README/NOTICE. `spotify` unchanged (no
+    local cover/meta sidecar path; streams via engine + `radio_play`).
+- All affected addons built target/host; `check-abi`/`check-exports` pass;
+  docs/ADDONS.md section "Download order for streaming addons" updated to
+  audio-first and lists all of them.
+- Irony: earlier on 2026-12-27 an initial meta/cover-first version was pushed
+  to the device and tested (`page cache dropped` before `growfile`); user then
+  asked to reverse to audio-first because metadata/cover download delayed
+  start too long. Device push of the first version to the other addons failed
+  because zsh did not word-split an unquoted `$files` list; use explicit args
+  or `${files[@]}` under bash.
+
+## Network proxy policy: active global proxy else direct (2026-12-27)
+
+- User policy: all addons and all player network features go through the
+  player-wide proxy (WireGuard `socks5://127.0.0.1:1080`) while it is active,
+  and direct when no proxy is active. The player's single global proxy slot in
+  `http.c` already does this; no addon may install its own proxy or clear the
+  slot except WireGuard (set on start, clear on stop).
+- `youtube` dropped its own proxy setting/default 2080 entirely:
+  `yt_proxy_apply()` only logs active proxy vs direct; `yt_proxy_clear()` and
+  `proxy_ready()` are no-ops; `ytconf_proxy()` removed; settings.ini `proxy`
+  line ignored; settings UI shows "WireGuard if active, else direct". This
+  also fixes the earlier VPN key staying on after stopping WireGuard. The
+  intermediate reachability-check/fail-closed change was superseded by this
+  simpler global policy.
+
+## Releases, arcanoid rename, books PDF limits (2026-12-27)
+
+- `breakout/` renamed to `arcanoid/` (`arcanoid.c/.h`, `arcanoid_*`, title
+  `Arcanoid` / `Арканоид`, addon id/folder `arcanoid`, best key `arcanoid`
+  with once fallback from `breakout`). On card copy old
+  `Addons/breakout/settings.ini` to `Addons/arcanoid/` before removing
+  `Addons/breakout/`.
+- `RELEASE_ADDONS` now: `2048 addonstore airhockey arcade arcanoid cassette
+  crossyroad daily dino flappybird gearboy gravity hexagon hopper ipod mines
+  qobuz quiz snake subsonic tetris tictactoe tower wireguard yandex youtube`.
+  Version bumps for updated previously released addons: 2048 0.3.0,
+  addonstore 0.5.0, cassette 0.5.0, daily 0.3.0, dino 0.3.0, flappybird 0.3.0,
+  gravity 0.3.0, hopper 0.2.0, ipod 0.2.0, qobuz 0.2, quiz 0.13.0,
+  tictactoe 0.3.0, tower 0.2.0, yandex 0.2 (subsonic 0.3 / gearboy 0.3.0
+  already ahead of tags); new/first releases keep 0.1.0: airhockey, arcade,
+  arcanoid, crossyroad, hexagon, mines, snake, tetris, wireguard, youtube.
+  Owner commits + tags `<id>-v<version>` (one tag at a time / max 3 per push).
+- Books PDF refusal: `Spice and Wolf v01.pdf` is 140,914,285 bytes, above
+  old `BOOKTOOL_FILE_MAX` 128 MiB (booktool returned BOOKTOOL_LIMIT; v02
+  120 MB opened fine). Raised to 256 MiB (+ addon.mk dependency on
+  booktool_protocol.h). Page render then failed on a ~13 MB image allocation
+  with old 16 MiB MuPDF heap (`malloc (13017852 bytes) failed`); raised
+  `HEAP_MAX` to 24 MiB; page render test pending. `books` remains unreleased.
+
+## blocks -> tetris, icon, axis-locked gestures (2026-12-27)
+
+- `blocks/` renamed to `tetris/` (folder, `addon.mk`, `blocks.c/.h` ->
+  `tetris.c/.h`, `blocks_*` symbols -> `tetris_*`, addon id/title `Tetris` /
+  `Тетрис`, README/NOTICE/docs). Best score key is `tetris`; `best_load()` once
+  copies a positive `blocks` key if the old settings.ini is moved to the new
+  folder. On device: copy `Addons/blocks/settings.ini` to `Addons/tetris/`
+  before removing `Addons/blocks/`.
+- New original tile: `tetris/icon.svg` is a T-tetromino (four rounded cells),
+  rendered by `tools/make_icon.py --glyph tetris/icon.svg --hue 188` to 140x140
+  `tetris/icon.png` (preview checked at 74 px); NOTICE says not copied from
+  upstream icon.
+- Gestures in `tetris.c:touch()`: `gesture_axis` NONE/HORIZONTAL/VERTICAL set
+  on the first movement past `cell/2` for every touch (dominant axis; tie ->
+  vertical). Horizontal only moves the piece (no soft-drop); vertical only
+  soft/hard-drops (ignores x drift); hard drop requires vertical or clean NONE
+  flick; tap rotates only when NONE + !dragged. Difficulty: gravity interval
+  starts 800 ms and divides by `GRAVITY_SPEEDUP` 1.2 per level (level =
+  1 + lines/10), floor 16 ms; `update_gravity()` on new game and line clear.
+  Target/host build and check-abi/check-exports pass; not yet device-tested.
+
+
+
+## WireGuard auto-restart, central proxy audit, device driving (2026-12-27)
+
+- WireGuard addon now logs helper lifecycle (`wireguard: helper started (pid
+  N)`, `proxy active via 127.0.0.1:1080`, `helper killed by signal N`,
+  `restarting helper in N ms (attempt X/3)`) and auto-restarts an
+  unexpectedly dead helper: state `WG_RESTARTING` ("Restarting..."), proxy
+  cleared first (fail closed), delays 2/5/10 s, up to 3 tries, then Error;
+  a helper alive >= 30 s resets the count; `MemFree + Cached` must be >= 8 MiB
+  (kernel 3.10 has no MemAvailable). Verified on device: `kill -9 wireproxy`
+  -> restart in ~9.5 s (2 s wait + ~7 s Go startup from card), YouTube
+  downloaded and played through the new helper; toggling Off clears proxy and
+  kills helper, On sets proxy again.
+- OOM 20:11:10 killed `wireproxy` (oom_score_adj 1000) while our hung
+  `sonix_booktool page` test (141 MB PDF, futex wait, 5.3 MB RSS) ran and
+  YouTube streamed; helper death caused direct TLS failures for YouTube.
+- `youtube` prefetch now backs off exponentially on repeated failure of the
+  same track (4 s -> 60 s, reset on success) to stop the 20 s retry storm.
+- Central proxy audit: the player's `http.c` `connect_to()` copies the global
+  proxy mutex-protected per connection (`http_proxy_set/clear/active`), and
+  all HTTP(S) in firmware (radio, podcasts, HLS, radio art, OTA, player
+  update, clock, AutoEq, LRCLIB, ListenBrainz) and all addons go through
+  http_get/http_request/http_stream_open; no addon except `wireguard` (the
+  provider, allowed) calls http_proxy_set. Raw sockets in firmware/addons are
+  local only (BT, mDNS, Wi-Fi ioctl, DLNA/AirPlay/SonixLink, local transfer
+  server, spotify engine loopback). Only exception found: `spotify` engine
+  (Rust librespot, out-of-process) reads its own `proxy` from
+  credentials.ini, speaks HTTP proxy (not socks5) - not released, no engine
+  binary on card; fixing needs a player-exported proxy URL getter (+ firmware
+  flash) and either SOCKS5 in librespot or an addon HTTP->SOCKS bridge.
+- `http.c` `is_local_host()` bypasses the proxy only for localhost/127/::1/
+  `.local`; LAN literal IPs (192.168/10/172.16/169.254) go through the SOCKS
+  proxy while WireGuard is active.
+- Device UI driving for tests: screen-off disables the LVGL indev
+  (`lv_indev_enable(false)`), so taps are ignored; wake with KEY_POWER (116)
+  on `/dev/input/event1` (gpio-keys), or double-tap when that option is on.
+  Touch injection on `/dev/input/event2` (GT9XX, MT protocol B:
+  ABS_MT_TRACKING_ID, ABS_MT_POSITION_X/Y, BTN_TOUCH, SYN_REPORT); framebuffer
+  `/dev/fb0` is 320x480 BGRA, 614400 bytes; screen sleeps after 30 s. Tiles:
+  main Wireless=(80,245), WireGuard page toggle=(283,123), back=(22,40).
+
+## Prefetch backoff everywhere, yandex/zvuk buffered window cap (2026-12-27)
+
+- `qobuz`, `tidal`, `youtubemusic` prefetch got the same exponential backoff
+  as `youtube`: `prefetch_failed_count`, 4 s -> 60 s (`PREFETCH_RETRY_MS`
+  shifted by count-1, max 4, `PREFETCH_RETRY_MAX_MS 60000`), reset to 0 on
+  success. `prefetch_urgent()` sets `prefetch_urgent_id` under
+  `prefetch_lock`; `prefetch_main` clears the failed state once for that id
+  so an explicit Play retry is immediate while the watchdog backs off. Same
+  `prefetch_urgent_id` added to `youtube/ytpage.c`; init/stop reset count and
+  urgent id.
+- `yandexcache.c` / `zvukcache.c`: `RANGE_BUFFERED_MAX (256L * 1024)`; only
+  the closed `fetch_buffered()` fallback (when `http_stream_open` refused the
+  partial 206, e.g. old firmware) caps `want` and `end`; the 4 MB streaming
+  window (`http_stream_open` + 206) is untouched. All six addons rebuilt
+  target/host, check-abi/check-exports clean, `.so` files pushed to card
+  (youtubemusic folder exists on card).
+
+## Busy veil no longer locks the page (2026-12-27)
+
+- `qobuz`, `tidal`, `youtubemusic`, `youtube`: busy veil is placed below the
+  header (`settingsrow_content_top(cfg)`), so status bar/title/back stay
+  clickable; tap on veil dismisses it (`busy_dismiss_cb`); 30 s auto-hide via
+  one-shot `busy_timer` (`BUSY_TIMEOUT_MS`); `busy_screen_unloaded_cb` hides it
+  on own-screen `LV_EVENT_SCREEN_UNLOADED`; `job_done_cb` now guards
+  `switch_screen()`/`gui_notify_popup()` with `*_page_active()` so a late
+  result does not yank the user back from another page. Stop calls `busy_hide()`
+  before deleting `busy_layer`. Built target/host + check-abi/exports clean;
+  not yet pushed/tested on device (device was not on adb).
+- Qobuz report "plays 30 s instead of the full track": 30 s fits prebuffer
+  (3-12 s) + `GROWFILE_WAIT_TIMEOUT_MS` 20 s, i.e. the download stops/stalls
+  right after playback starts (`qobuzcache: not completed` / `http: no data for
+  3000 ms`). Alternative: Qobuz returned a `sample: true` 30 s preview
+  (request_file_url does not check `sample`). Needs device log to tell.
+- `qobuz.c:secret_works()` uses `accepted = ok || !refused`, so a network
+  failure (not a signature refusal) counts as accepted and can save an
+  untested candidate secret to settings.ini during an outage.
+
+## Qobuz 30-second previews investigation (2026-12-27)
+
+- Symptom: every Qobuz track played exactly 30 s; cache files all `1200588`
+  bytes (320k MP3 sample) with API duration ~full. Cause chain:
+  - `qobuzkey_fetch()` from bundle 8.4.1-b002 yields 3 candidate secrets;
+    candidates 1/2 are rejected by Qobuz with `Invalid Request Signature
+    parameter (request_sig)`; candidate 3 carries a valid signature.
+  - `secret_works()` used `accepted = ok || !refused`: a network failure (our
+    20:58 WireGuard test) or an unstreamable probe track counted as accepted,
+    so an invalid candidate got saved to settings.ini; Qobuz answers invalid
+    signature/track requests with `sample: true` 30-second MP3.
+  - Fix in `qobuz.c`: `request_file_url()` parses `"sample"` (preview is not a
+    stream URL), reports `answered`; `secret_works()` accepts only
+    `answered && !refused`; `qobuz_ensure_keys()` validates candidates and
+    keeps the previous pair when none validate; `qobuz_track_url()` tries the
+    format ladder 27→7→6→5 and remembers `active_format_id` (used by
+    `qobuz_expected_mime()`); only a preview with unverified keys triggers one
+    credential refresh; an already validated pair returning previews for all
+    formats surfaces "Qobuz offers only a 30-second preview for this track"
+    and does not cache/play the sample.
+- On device with the valid candidate 3 the real track 421606503 still returns
+  `sample, format 5` for all asked formats 27/7/6/5 while favorites/list APIs
+  work: this points to the Qobuz account/token not being entitled to stream
+  (subscription/trial/region) rather than a code or secret problem. Preview
+  files cleared from Addons/qobuz/cache; no 30 s file is cached any more.
+
+## Subsonic checked on device (2026-12-27)
+
+- With WireGuard off (no `wireproxy`): addon `subsonic` (card build 18:36,
+  server `music.fwkr.ru`) opens, Newest list = 100 items in 1.1 s, album
+  `Live at Hellfest` = 8 tracks in 0.2 s, first track downloads direct while
+  playing via growfile (`complete (16541316 bytes)` in 15 s, card-paced
+  1023 KB/s), cover fetched, next track prefetch starts; no HTTP errors.
+
+
+## SoundCloud not released (2026-12-27)
+
+- SoundCloud API app registration now requires an Artist Pro subscription;
+  owner's account got `Application registration is not available for your
+  account` from the sc-api-auth CLI. No client_id/client_secret -> OAuth
+  sign-in and playback could not be verified on a device; `soundcloud` stays
+  out of `RELEASE_ADDONS` and is documented as unreleased/unverified
+  (`docs/ADDONS.md`, `soundcloud/README.txt`, `AGENTS.md`). Card
+  `Addons/soundcloud/settings.ini` still has empty keys; log at 21:56 says
+  `soundcloud: no application keys, no session`.
+
+
+## Books: Spice and Wolf fixed (2026-12-27)
+
+- `Spice and Wolf v01.pdf` info works (176 pages, fixed) after
+  BOOKTOOL_FILE_MAX 256 MiB, but page render died: at 960x1280 MuPDF decoded
+  the scan into ~13.0 MB + ~9.7 MB buffers (peak heap ~27.5 MB); the helper
+  had 24 MiB heap and the 57 MB player left ~15 MB, so the kernel OOM-killed
+  `sonix_booktool` (dmesg `invoked oom-killer`, RSS 10 MB).
+- Fix: fixed pages render at most `fminf(480/width, 682/height)` and
+  `HEAP_MAX` 12 MiB. At 480x682 MuPDF selects JPEG subsampling (peak heap
+  <10 MiB, PNG ~535 KB, 480x682). Host pages 0/1/10/50/100/175 all status 0.
+  Target helper rebuilt and pushed (with books.so). On device standalone
+  `page 0` returns status 0 / png 535231; in Books reader v01 opens
+  (1/176 cover, 2/176 title) and turns pages without OOM.
+- Side note: opening logs `(null): no room for ebook/pos_...`,
+  `ebook/last_book`, `ebook/recent_v1_*` — the addon uses the player config
+  store and it is full; reading-position/recent persistence not saved.
+
+
+## Books: spread pages and SMask (2026-12-27)
+
+- Page index 2 of Spice and Wolf v01 is a two-page spread (3023x2150,
+  DeviceGray JPEG + Flate SMask). MuPDF disables l2factor subsampling when an
+  SMask is present, so it decoded 12.9 MB + 6.5 MB (peak ~25 MB) and failed
+  under HEAP_MAX 12 MiB. SMask decompressed to all 0xff (fully opaque), so
+  `drop_opaque_smasks()` removes a /SMask whose decoded stream is all 0xff
+  before rendering (streaming check via `pdf_open_stream`, no big alloc).
+- Fixed pages wider than tall now render rotated 90 degrees
+  counter-clockwise: `fz_concat(fz_rotate(-90), scale)` plus translation by
+  transformed bbox origin (MuPDF page space is y-down, so -90 is visually
+  CCW). Output page 2 becomes 481x675 PNG (327 KB). Host + device helper
+  `page 2` status 0 (`native reader: dropped opaque SMask on page 2`).
+- `ebook_native.c` limits (<=962x1282) accept the 481x675 output.
+
+
+## Books: reader gestures (2026-12-27)
+
+- Fixed-page reader: double tap anywhere opens/closes the zoom overlay
+  (`zoom_open()`/`zoom_close()`); single tap on a page edge now waits
+  `ZOOM_DOUBLE_TAP_MS` 300 ms before turning (pending `lv_timer`), so the
+  second tap of a double tap does not turn a page. The old top-centre
+  double-tap bookmark is removed for fixed pages (reflowable books keep it;
+  menu "Bookmark / note" still saves bookmarks).
+- Press-hold (>=400 ms) then vertical drag adjusts zoom from 1:1 up to 2x
+  (`ZOOM_MIN_SCALE 256`, `ZOOM_MAX_SCALE 512`); works on the normal page (opens
+  zoom at 1:1 and scales) and inside the zoom overlay, including rotated
+  two-page spreads. Zoom never shrinks below 1:1. The Close/-/+ bar was removed;
+  the zoom view is full screen.
+- `zoom_set_scale()` clamps and resizes `zoom_bounds`; `zoom_view_pressed_cb`
+  handles double-tap close and hold-swipe there.
+
+
+- Reader zoom gesture refinement: `ZOOM_MOVE_PX` raised from 12 to 40 so a
+  plain hold / finger jitter does not enter zoom; when the hold-then-swipe
+  threshold is crossed the baseline y is set to the current point, so the
+  zoom starts at the current scale and only follows the subsequent swipe.
+  Zoom is 1:1..2x (`ZOOM_MIN_SCALE`/`ZOOM_MAX_SCALE`); Close/-/+ bar removed;
+  zoom view full screen.
+
+
+- Final reader zoom gestures (2026-12-27): double tap anywhere on a fixed
+  page opens/closes the zoom overlay (starts at 1:1, `ZOOM_MIN_SCALE 256`,
+  max `ZOOM_MAX_SCALE 512`); inside the zoom overlay a normal vertical swipe
+  up/down adjusts zoom immediately (no hold; `delta*2`, clamped 1:1..2x) and
+  horizontal swipe scrolls (`LV_DIR_HOR`). No hold+swipe on the page anymore;
+  zoom buttons Close/-/+ removed; zoom view full screen. Verified on device:
+  double tap open/close, swipe up 2x, swipe down back to 1:1 (does not shrink
+  below real size). `zoom_view_pressed_cb` handles double-tap close and
+  vertical swipe; page_pressed_cb keeps single-tap page turn (300 ms deferred
+  for double-tap detection), horizontal drag turn, long-press centre menu.
+
+
+- Reader zoom without an overlay (2026-12-27): zoom is now applied in place to
+  the fixed-page image inside `page_box` (no `zoom_veil`/`zoom_pixels`), only
+  for `ebook_is_fixed()` books outside TURN_VERTICAL; reflowable text has no
+  zoom gestures. Double tap outside zoom -> 1.5x (`ZOOM_DEFAULT_SCALE 384`);
+  tap + vertical drag zooms proportionally (drag down bigger, up smaller,
+  `ZOOM_SCALE_PER_PX 2`, 1:1..2x); a plain drag while zoomed pans the viewport
+  via `page_box` scrolling; a tap inside zoom arms the next drag to scale
+  (one-shot); double tap in zoom exits; scaling down to 1:1 exits zoom.
+  `zoom_apply()` resizes/scales the page image object (inner align TOP_LEFT,
+  pivot 0,0) and keeps the viewport centre; built host/target + check-abi.
+
+- Books zoom follow-up (2026-12-27): viewport panning in zoom is manual
+  (`lv_obj_scroll_by_bounded(page_box, -dx, -dy)` on every PRESSING) because
+  LVGL indev scrolling locks to one axis; `page_box` stays non-scrollable in
+  zoom. Spreads (width > height) now render rotated 90 deg clockwise
+  (`fz_rotate(90)` in booktool.c, was -90, i.e. +180 relative). Helper returns
+  `BOOKTOOL_ROTATED 4u` in the `page` response flags; `ebook_page_rotated()`
+  exposes it and the zoom gesture axis follows it (`zoom_page_dy` = -dx for
+  rotated pages: drag left increases, right decreases; upright pages stay
+  down/up). Pushed books.so + sonix_booktool to card.
+
+- Books zoom sharpness (2026-12-28): fixed pages now keep the helper PNG at
+  full resolution in `cover_image_t` (decoded with box 960x1280 CONTAIN, no
+  downscale) and draw it fit-sized with LVGL image scale
+  (`zoom_fit_dims()` + inner align TOP_LEFT/pivot 0,0); `zoom_apply()` maps
+  zoom scale to `img_scale = fit_w * zoom / src_w`. Helper renders pages up to
+  560x796 instead of 480x682, which is one source pixel per screen pixel at
+  default margins and 2x zoom (still within 12 MiB HEAP_MAX; tested host page 2
+  status 0, 560x789, PNG 443 KB). Spreads still +90 CW with BOOKTOOL_ROTATED.
+  Pushed books.so + sonix_booktool.
+
+- Books fixed-page turns fast path (2026-12-28): page turns blocked UI ~5.5 s
+  (log frames 15 in 5519 ms): helper page render ~3 s synchronous + PNG decode
+  twice (~0.45 s each: page_box and count_box). Fix: `page_number_recount()`
+  skips count_box walk for fixed books (page_number=1, pages_before=chapter
+  index); background worker `bookpage` (`page_prefetch_schedule`) renders
+  spine+1/spine-1 via `ebook_page_png()` into a 2-slot PNG cache (RAM) and
+  `load_chapter_dir()` opens from cache with `ebook_open_chapter_page()`
+  (waits if worker is on that spine; cancels and falls back to sync
+  `ebook_open_chapter()` on miss); `ebookreader_stop()` joins worker; helper
+  calls `setpriority(..., 10)` so background render yields to UI. Pushed
+  addon.so + booktool.
+
+- Books turn speed + state fix (2026-12-28): lay_out_rows no longer deletes and
+  rebuilds an image block that does not fit an empty page (was decoding every
+  fixed page twice); prefetch worker now also decodes the next page's PNG into
+  a `cover_image_t` off the UI thread (`page_cached_t.cover`, only for spine+1;
+  prev cached as PNG) and build_image consumes it via `pending_page_cover`.
+  Rapid flips still wait for the ~3.3 s helper render of the new page on this
+  scan PDF (160x240/320x480/560x796 measured ~1.3/2.0/3.3 s per page; helper
+  info <0.3 s). Root cause of "no room for ebook/pos_*" and missing reading
+  position: books' config_store_* symbols were preempted by the player's
+  exported config_store_*; `bookstore.h` now macro-renames them to
+  books_config_store_* (check nm -D books.so has no config_store_*), so
+  state.ini in Addons/books is really used.
+
+- Books long-press menu (2026-12-28): `LONG_PRESS_MS` 1500; a one-shot
+  `long_press_timer` started on PRESSED opens the menu while the finger is
+  still held (centre zone, outside zoom), cancelled on move >20 px / release /
+  press lost; after it fired the release does nothing. Pushed addon.so
+  (954953f9...).
+
+- Books shelf previews (2026-12-28): `ebook_peek_cover()` returned NULL for
+  every non-EPUB book, so all PDF/CBZ tiles showed the placeholder. It now
+  renders native page 0 through `ebook_page_png()` (fixed books only; native
+  reflowable returns text and still has no cover) and hands the PNG to the
+  existing cover worker/SQLite cache (first view renders each book ~3 s in the
+  background). Pushed addon.so (7fe26069...).

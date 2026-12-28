@@ -549,6 +549,8 @@ static void run(job_kind_t kind, const char *a, const char *b, int n) {
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *list_container, *list_title, *list_empty, *list_spin;
+static bool list_network_deferred;
+static lv_timer_t *cover_resume_timer;
 static job_kind_t list_kind;
 static job_result_t *shown;
 static int page_asked = -1, page_failed = -1;
@@ -977,8 +979,34 @@ static void request_page(int page) {
 	submit(&job);
 }
 
+// Row/list covers (listart) are deferred while a Zvuk fetch or audio stream is
+// using the network: never fetch a row cover alongside the track's audio. The
+// timer asks again and serves the visible range once the queue is idle.
+static void list_covers_suspend(void) {
+	list_network_deferred = true;
+	listrow_visible((void *)&zvuk_art_owner, 0, -1);
+}
+
+static void cover_resume_cb(lv_timer_t *timer) {
+	(void)timer;
+	if (!list_network_deferred || zvukplay_network_busy()) {
+		return;
+	}
+	if (!shown || !list_container || lv_screen_active() != list_screen) {
+		return;
+	}
+	int first, last;
+	list_visible_range(&first, &last);
+	list_visible(first, last);
+}
+
 static void list_visible(int first, int last) {
-	listrow_visible((void *)&zvuk_art_owner, first, last);
+	if (zvukplay_network_busy()) {
+		list_covers_suspend();
+	} else {
+		list_network_deferred = false;
+		listrow_visible((void *)&zvuk_art_owner, first, last);
+	}
 	int count = view_count();
 	if (!shown || !shown->list || count <= 0) {
 		return;
@@ -1180,6 +1208,7 @@ static void play_rows(int tapped) {
 		}
 	}
 	lv_obj_set_hidden(list_spin, false);
+	list_covers_suspend();
 	if (shown && shown->list) {
 		if (!zvukplay_list(shown->list, tapped)) {
 			lv_obj_set_hidden(list_spin, true);
@@ -1198,6 +1227,7 @@ static void play_rows(int tapped) {
 			start = zvuklist_count(tracks) - 1;
 		}
 	}
+	list_covers_suspend();
 	if (start < 0 || !zvukplay_list(tracks, start)) {
 		lv_obj_set_hidden(list_spin, true);
 	}
@@ -2143,6 +2173,8 @@ void zvukpage_init(gui_config_t *cfg, const char *id, const char *sd_root, const
 	zvukdl_set_listener(save_listener);
 	// Playback's events: the spinner, the playing row, a failure in words.
 	zvukplay_init(playback_event);
+	// Row covers deferred during playback resume when the queue goes idle.
+	cover_resume_timer = lv_timer_create(cover_resume_cb, 500, NULL);
 
 	// The mark over the artwork and "show album" belong to the service table,
 	// which the page is the only part of the player able to fill. There is no
@@ -2172,6 +2204,10 @@ bool zvukpage_stop(void) {
 		theme_unregister_refresh(paint_search_pills);
 		theme_unregister_refresh(quality_refresh);
 		theme_registered = false;
+	}
+	if (cover_resume_timer) {
+		lv_timer_delete(cover_resume_timer);
+		cover_resume_timer = NULL;
 	}
 
 	// No more reports from the save queue, and the covers of the rows on screen
@@ -2250,6 +2286,7 @@ bool zvukpage_stop(void) {
 	page_failed = -1;
 	page_failed_at = 0;
 	playing_id[0] = '\0';
+	list_network_deferred = false;
 	list_history_len = 0;
 	list_has_current = false;
 	memset(&list_current, 0, sizeof(list_current));

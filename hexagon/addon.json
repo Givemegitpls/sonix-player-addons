@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "title": "Hexagon",
+  "titles": { "Russian": "Гексагон" },
+  "section": "more",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave"
+}

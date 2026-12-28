@@ -1,3 +1,4 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: playlists and album star hooks, star mirror delegated to subsonicsync.c.
 #ifndef SUBSONICSERVICE_H
 #define SUBSONICSERVICE_H
 
@@ -14,8 +15,8 @@
 //   * before the library is opened -- "is this path Subsonic's, may the device
 //     sleep, is a download running" -- answered from the addon's manifest
 //     (owns_paths/cache_path) and, once it is open, from this table;
-//   * about the account -- the star, "show album" -- which only the service can
-//     answer.
+//   * about the account -- the star, playlists, "show album" -- which only the
+//     service can answer.
 //
 // The table is the shape qobuzservice.c fills in; exported through
 // sonix_addon_service_entry(), which the loader calls as soon as the library is
@@ -36,14 +37,15 @@ const sonix_addon_service_t *subsonicservice_table(void);
 void subsonicservice_attach_gui(void *(*open_album)(const char *album_id, const char *title));
 
 // The mirror of the account's starred songs: fetched on a worker and kept in
-// memory, so that the star can answer without a network round trip. Called at
-// init, after a sign-in and after another server is picked -- the ids belong to
-// one server and mean nothing on the next.
-void subsonicservice_refresh_stars(void);
+// memory, so that the star can answer without a network round trip. `done`, if
+// given, runs on that worker when the mirror has landed. Called at init, after
+// a sign-in and after another server is picked -- the ids belong to one server
+// and mean nothing on the next.
+void subsonicservice_refresh_stars(void (*done)(void));
 
-// Signs the mirror out with the account: signing out does not stop a cached
-// track from playing, and its star must not keep answering for an account that
-// is gone.
+// Signs the mirror, the playlists and any queued writes out with the account:
+// signing out does not stop a cached track from playing, and its star must not
+// keep answering for an account that is gone.
 void subsonicservice_forget_stars(void);
 
 // The row menu's Star/Unstar. The mirror flips at once (so the sheet's star and
@@ -51,11 +53,14 @@ void subsonicservice_forget_stars(void);
 // from there with the server's answer.
 bool subsonicservice_star(const char *song_id, bool want, sonix_addon_service_done_cb done, void *user);
 
+// The album menu's Star/Unstar (the API distinguishes album ids from song ids).
+void subsonicservice_album_star(const char *album_id, bool want, sonix_addon_service_done_cb done, void *user);
+
 // The mirror's answer for a song, false when the song is unknown or the mirror
 // has not landed yet.
 bool subsonicservice_is_starred(const char *song_id);
 
-// The stop half: the worker threads that write, and the mirror.
+// The stop half: the worker threads that write, and the mirrors.
 bool subsonicservice_stop(void);
 
 #endif /* SUBSONICSERVICE_H */

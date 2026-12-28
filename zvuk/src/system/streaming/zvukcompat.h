@@ -26,8 +26,10 @@
 //                                        the tags appear at the next track
 //   sleeptimer_expiration_serial()       no serial on the sleep timer
 //   storage_pin_card()                   no mount pin: an fd on the card root
-//   http_set_thread_stream_headers()     http_stream_open() takes no caller
-//                                        headers (http_get_ex() does)
+//   http_set_thread_stream_headers()     http_stream_open() now takes caller
+//                                        headers via opts.extra_headers; the
+//                                        cache passes them itself, other callers
+//                                        still do not (http_get_ex() does)
 //   http_set_thread_timeout_cap()        no per-thread cap; the timeout is
 //                                        passed per call
 //   gui_post_or_free()                   gui_post() answers false when the
@@ -71,10 +73,9 @@ unsigned zvuk_sleeptimer_expiration_serial(void);
 // admitted. -1 and errno when there is no card. The caller closes the fd.
 int zvuk_storage_pin_card(char *out, size_t size);
 
-// The browser headers the CDN is asked with. This player's http_stream_open()
-// sends its own and takes no caller headers, so the call records nothing; the
-// two places that need headers on a request use http_get_ex(), which takes them
-// explicitly.
+// The browser headers the CDN is asked with. They are passed explicitly as
+// http_stream_opts_t.extra_headers by the cache's ranged windows (and by
+// http_get_ex() where a GET needs them); this call records nothing.
 void zvuk_http_set_thread_stream_headers(const char *headers);
 
 // A cap on the thread's HTTP timeouts. This player's http.h takes the timeout

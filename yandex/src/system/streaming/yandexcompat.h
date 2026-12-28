@@ -41,11 +41,10 @@
 //   mp4flac_patch_total_samples()        not in this player's mp4flac.c; the
 //                                        five bytes are rewritten here
 //
-// One thing this player's http.h has no answer for at all, and it is not a shim
-// but a loss, is written out where it bites: a ranged request
-// (http_stream_open_range/http_stream_resume in the fork's http.h). The Yandex
-// cache's ranged windows and its resume-after-a-drop are gone with it; see
-// "the source" in yandexcache.c.
+// The fork's ranged request (http_stream_open_range/http_stream_resume in its
+// http.h) is now built from http_stream_open()'s extra headers and a closed
+// Range request, with http_request() as the fallback when the player's stream
+// open refuses a partial 206; see "the source" in yandexcache.c.
 //
 // All of them are safe from any thread unless a comment says otherwise; the
 // ones that touch the interface say so.

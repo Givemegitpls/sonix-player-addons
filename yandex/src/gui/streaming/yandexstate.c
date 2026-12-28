@@ -816,6 +816,7 @@ static int page_asked = -1, page_failed = -1;
 static time_t page_failed_at;
 static char playing_id[YANDEX_ID_MAX];
 static bool autoplay_pending;
+static bool list_network_deferred;
 static lv_timer_t *play_timer;
 
 static void rebuild_home(void);
@@ -1150,6 +1151,23 @@ static void bind_row_view(row_view_t *v, int index) {
 	lv_obj_set_hidden(v->button, false);
 }
 
+// Row/list covers (listart) are deferred while a Yandex fetch or audio stream
+// is using the network: never fetch a row cover alongside the track's audio.
+// Resume the visible range once the queue is idle (play_tick_cb).
+static void list_covers_suspend(void) {
+	list_network_deferred = true;
+	listrow_visible((void *)&yandex_art_owner, 0, -1);
+}
+
+static void list_covers_sync(int first, int last) {
+	if (yandexplay_network_busy()) {
+		list_covers_suspend();
+		return;
+	}
+	list_network_deferred = false;
+	listrow_visible((void *)&yandex_art_owner, first, last);
+}
+
 // Which rows the pool is showing: the visible ones and one above and below, so
 // a flick has something to draw before the next scroll event rebinds.
 static void list_band(void) {
@@ -1164,7 +1182,7 @@ static void list_band(void) {
 			lv_obj_set_hidden(pool[i].button, true);
 			listrow_bind((void *)&yandex_art_owner, pool[i].thumb, i, NULL);
 		}
-		listrow_visible((void *)&yandex_art_owner, 0, -1);
+		list_covers_sync(0, -1);
 		return;
 	}
 	int top = lv_obj_get_scroll_y(list_view);
@@ -1204,7 +1222,7 @@ static void list_band(void) {
 		}
 	}
 
-	listrow_visible((void *)&yandex_art_owner, visible_first, visible_last);
+	list_covers_sync(visible_first, visible_last);
 
 	// The pages the rows need: the visible band and the pages either side of it,
 	// a page at a time (yandexlist.h fetches fifty entries per request).
@@ -1442,6 +1460,7 @@ static void play_rows(int tapped) {
 		return;
 	}
 	lv_obj_set_hidden(list_spin, false);
+	list_covers_suspend();
 	if (shown && shown->list) {
 		if (!yandexplay_list(shown->list, tapped, false)) {
 			lv_obj_set_hidden(list_spin, true);
@@ -1465,6 +1484,7 @@ static void play_rows(int tapped) {
 	if (start < 0 && yandexlist_count(tracks) > 0) {
 		start = 0;
 	}
+	list_covers_suspend();
 	if (start < 0 || !yandexplay_list(tracks, start, false)) {
 		lv_obj_set_hidden(list_spin, true);
 	}
@@ -1486,6 +1506,7 @@ static void play_all(void) {
 			return;
 		}
 		lv_obj_set_hidden(list_spin, false);
+		list_covers_suspend();
 		if (!yandexplay_list(shown->list, 0, false)) {
 			lv_obj_set_hidden(list_spin, true);
 		}
@@ -2331,6 +2352,7 @@ static void wave_async(void *user) {
 	job_result_t *r = user;
 	wave_busy = false;
 	toast_busy_end();
+	list_covers_suspend();
 	if (r->list && yandexlist_count(r->list) > 0 && yandexplay_list(r->list, 0, true)) {
 		free_result(r);
 		return;
@@ -2724,6 +2746,10 @@ static void save_listener(yandexdl_event_t event, int count, const char *text) {
 static void play_tick_cb(lv_timer_t *timer) {
 	(void)timer;
 	yandexplay_watch();
+	if (list_network_deferred && !yandexplay_network_busy() && list_screen && lv_screen_active() == list_screen &&
+		shown) {
+		list_band();
+	}
 }
 
 // The service half of the library: the album page and the mark over the
@@ -2912,6 +2938,7 @@ bool yandexstate_stop(void) {
 	page_failed_at = 0;
 	playing_id[0] = '\0';
 	autoplay_pending = false;
+	list_network_deferred = false;
 	wave_busy = false;
 	list_history_len = 0;
 	list_has_current = false;

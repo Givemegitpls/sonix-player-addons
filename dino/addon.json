@@ -1,9 +1,9 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Dino",
   "titles": { "Russian": "Динозаврик", "Italiano": "Dino" },
   "section": "more",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "icon.png",
   "unload": "leave"
 }

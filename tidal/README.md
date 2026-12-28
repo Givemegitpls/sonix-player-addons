@@ -79,6 +79,17 @@ joins them before decoding. Upstream splits the id at 16 characters and the
 secret at 48, and keeping their split makes the next comparison with
 `tidalapi/session.py` a `grep` rather than a diff.
 
+## Playback ordering
+
+Audio starts first: `tidalcache_start()` downloads the prebuffer before any
+sidecar is written, so a cover request never delays the first note.
+After the track's audio has started, its tags (`<file>.tags`) and cover
+(`<stem>.jpg`) are written beside the cache file; a cover that fails to
+download does not stop the track. Only one audio download runs at a time
+through the shared download turn (`streamturn`), and cover fetches are
+serialized one at a time in the cache. Only the current/prefetched track's
+cover is fetched; the queue's tags are written without covers.
+
 ## What it keeps on the card
 
 | path | what is in it |

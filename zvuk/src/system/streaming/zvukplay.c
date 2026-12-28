@@ -250,6 +250,26 @@ static void track_details(zvuklist_t *q, const char *id, zvuk_track_t *out) {
 	}
 }
 
+// Details already in the queue, with no network page fetch: audio goes first,
+// and the metadata page is fetched after the audio has started when missing.
+static bool track_known(zvuklist_t *q, const char *id, zvuk_track_t *out) {
+	memset(out, 0, sizeof(*out));
+	out->available = true;
+	snprintf(out->id, sizeof(out->id), "%s", id);
+	int index = zvuklist_find(q, id);
+	if (index < 0) {
+		return false;
+	}
+	if (zvuklist_track(q, index, out)) {
+		return true;
+	}
+	zvuklist_id(q, index, out->id, sizeof(out->id));
+	return false;
+}
+
+// Starts the download of track `t` and returns its real path. Audio goes
+// first: the download and prebuffer start before any tag sidecar or cover
+// request.
 static bool fetch_track(const zvuk_track_t *t, char *path, size_t size, char *error, size_t error_size) {
 	if (zvukcache_find(t->id, path, size)) {
 		return true;
@@ -264,9 +284,30 @@ static bool fetch_track(const zvuk_track_t *t, char *path, size_t size, char *er
 		streamerr_describe("zvuk", zvukcache_last_error(), error, error_size);
 		return false;
 	}
-	zvukcache_write_sidecars(t, path);
 	zvukcache_note_played(path);
 	return true;
+}
+
+// Tags and cover after the audio has started. Missing queue details are fetched
+// after the audio too, never before it. The cover is serialized and a failure
+// never affects playback.
+static void sidecars_after_audio(const job_t *job, const zvuk_track_t *known, bool had_details,
+								 bool tags_written, const char *path) {
+	zvuk_track_t full = *known;
+	if (!had_details) {
+		pthread_mutex_lock(&queue_lock);
+		bool current = job->generation == queue_generation;
+		zvuklist_t *q = current ? zvuklist_ref(queue) : NULL;
+		pthread_mutex_unlock(&queue_lock);
+		if (q) {
+			track_details(q, job->id, &full);
+			zvuklist_free(q);
+		}
+	}
+	if (!tags_written && full.title[0]) {
+		zvukcache_write_tags(&full, path);
+	}
+	zvukcache_write_cover(&full, path);
 }
 
 static void abandon_unless(const char *id) {
@@ -284,9 +325,23 @@ static void *worker_main(void *arg) {
 	for (;;) {
 		pthread_mutex_lock(&job_lock);
 		running_kind = JOB_NONE;
-		while (play_pending.kind == JOB_NONE && fetch_pending.kind == JOB_NONE && metadata_pending.kind == JOB_NONE &&
-			   !stopping) {
-			pthread_cond_wait(&job_cond, &job_lock);
+		// A metadata lookup waits while an audio download is in flight: it is
+		// never opened alongside the stream. A play/fetch job that arrives
+		// meanwhile still takes priority and wakes the loop.
+		while (!stopping && play_pending.kind == JOB_NONE && fetch_pending.kind == JOB_NONE &&
+			   (metadata_pending.kind == JOB_NONE || zvukcache_busy())) {
+			if (metadata_pending.kind != JOB_NONE) {
+				struct timespec until;
+				clock_gettime(CLOCK_REALTIME, &until);
+				until.tv_nsec += 200 * 1000 * 1000;
+				if (until.tv_nsec >= 1000000000L) {
+					until.tv_sec++;
+					until.tv_nsec -= 1000000000L;
+				}
+				pthread_cond_timedwait(&job_cond, &job_lock, &until);
+			} else {
+				pthread_cond_wait(&job_cond, &job_lock);
+			}
 		}
 		if (stopping) {
 			pthread_mutex_unlock(&job_lock);
@@ -325,21 +380,43 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 		zvuk_track_t t;
-		track_details(q, job.id, &t);
+		bool had_details;
+		if (job.kind == JOB_METADATA) {
+			track_details(q, job.id, &t);
+			had_details = t.title[0] != '\0';
+		} else {
+			had_details = track_known(q, job.id, &t);
+		}
 		zvuklist_free(q);
 		if (job.kind == JOB_PLAY || (job.kind == JOB_FETCH && job.waiting)) {
 			abandon_unless(job.id);
 		}
+		char side_path[512] = "";
+		bool tags_written = false;
 		if (job.kind == JOB_METADATA) {
 			snprintf(r->path, sizeof(r->path), "%s", job.path);
 			r->ok = t.title[0] != '\0';
 		} else {
 			r->ok = fetch_track(&t, r->path, sizeof(r->path), r->error, sizeof(r->error));
+			if (r->ok) {
+				snprintf(side_path, sizeof(side_path), "%s", r->path);
+				if (had_details) {
+					zvukcache_write_tags(&t, side_path);
+					tags_written = true;
+				}
+			}
 		}
-		if (!r->ok && job.kind != JOB_METADATA) {
+		bool ok = r->ok;
+		if (!ok && job.kind != JOB_METADATA) {
 			fprintf(stderr, "zvuk: fetching %s failed: %s\n", job.id, r->error);
 		}
-		if (!gui_post(job.kind == JOB_PLAY ? play_done_async : fetch_done_async, r)) {
+		// Hand the audio result back first: playback starts immediately, then
+		// the cover (and any missing metadata page) is written afterwards.
+		bool posted = gui_post(job.kind == JOB_PLAY ? play_done_async : fetch_done_async, r);
+		if (ok && job.kind != JOB_METADATA) {
+			sidecars_after_audio(&job, &t, had_details, tags_written, side_path);
+		}
+		if (!posted) {
 			free(r);
 		}
 	}
@@ -411,6 +488,11 @@ static void request_metadata(const char *path, bool current) {
 		return;
 	}
 	adopt_id(id);
+	// Metadata is fetched before a track's audio starts, or while no audio
+	// stream is running; it is never opened alongside a download.
+	if (zvukcache_busy()) {
+		return;
+	}
 	// Current wins over a pending next lookup; next never displaces current.
 	submit(JOB_METADATA, id, current, path);
 }
@@ -418,6 +500,17 @@ static void request_metadata(const char *path, bool current) {
 static bool worker_fetching(void) {
 	pthread_mutex_lock(&job_lock);
 	bool busy = play_pending.kind != JOB_NONE || fetch_pending.kind != JOB_NONE || running_kind != JOB_NONE;
+	pthread_mutex_unlock(&job_lock);
+	return busy;
+}
+
+bool zvukplay_network_busy(void) {
+	if (zvukcache_busy() || zvukcache_network_wanted()) {
+		return true;
+	}
+	pthread_mutex_lock(&job_lock);
+	bool busy = play_pending.kind != JOB_NONE || fetch_pending.kind != JOB_NONE ||
+				metadata_pending.kind != JOB_NONE || running_kind != JOB_NONE;
 	pthread_mutex_unlock(&job_lock);
 	return busy;
 }
@@ -614,6 +707,11 @@ static void fetch_ahead(void) {
 	int current = playlist_current_index();
 	char path[512], id[ZVUK_ID_MAX], real[512];
 	if (current < 0 || !playlist_path_at(current + 1, path, sizeof(path)) || !zvukcache_owns(path)) {
+		return;
+	}
+	// Only the next track, and only after the current download has finished:
+	// a prefetch never opens alongside the audio stream.
+	if (zvukcache_busy() || worker_fetching()) {
 		return;
 	}
 	if (access(path, F_OK) == 0 || growfile_is_growing(path)) {

@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: cache path naming by server/song key, counted worker and prepare callback.
+// Source: siesta5787/sonix-player, branch main, commit c79aeec65f; adapted for subsonic addon: prefer permanently saved Subsonic/<artist>/<album> files and expose the song id behind a playing path for scrobbling.
 #ifndef SUBSONICPLAY_H
 #define SUBSONICPLAY_H
 
@@ -56,6 +58,12 @@ void subsonicplay_path(const subsonic_track_t *track, char *out, size_t size);
 // The row menu's two queue actions. False when the player refused the addition.
 bool subsonicplay_play_next(const subsonic_track_t *track);
 bool subsonicplay_enqueue(const subsonic_track_t *track);
+
+// The server's own id for a path this addon queued -- a cached track (from its
+// sidecar) or a permanently saved one in <card>/Subsonic (from the table kept
+// beside the queue). Used by the scrobble watch on the GUI thread. False for a
+// path that is not this addon's.
+bool subsonicplay_song_id_for_path(const char *path, char *out, size_t size);
 
 // Another server was picked: nothing in the queue can be fetched any more (the
 // ids belong to the server that was left), so the download is cancelled and the

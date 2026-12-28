@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: multi-server session/store, addon service table, literal UI strings.
+// Source: siesta5787/sonix-player, branch main, commit c79aeec65f; adapted for subsonic addon: song fields needed by the permanent card downloader (album artist, disc, size, content type) and subsonic_original_url().
 #ifndef SUBSONIC_H
 #define SUBSONIC_H
 
@@ -37,6 +39,8 @@
 #define SUBSONIC_NAME_MAX 128
 #define SUBSONIC_URL_MAX 768
 #define SUBSONIC_SERVER_MAX 256
+// Long enough for a permanent <card>/Subsonic/<artist>/<album>/<file> path.
+#define SUBSONIC_PATH_MAX 1024
 
 // Servers: one file each under <dir>/servers/, 16 is more accounts than a
 // player is likely to have, and the list is read whole on every page that
@@ -53,8 +57,12 @@ typedef struct {
 	char album_id[SUBSONIC_ID_MAX];
 	char cover_id[SUBSONIC_ID_MAX];
 	char suffix[12]; // "flac": the file's own, i.e. what format=raw sends
+	char content_type[48]; // "audio/flac" and the like, as the server says
+	char album_artist[SUBSONIC_NAME_MAX]; // displayAlbumArtist, or artist
 	int duration;	 // seconds
 	int track_number;
+	int disc;			 // discNumber, 0 when unknown
+	long size;			 // bytes, 0 when unknown
 	int bit_rate; // kbps, 0 when unknown
 	bool starred;
 } subsonic_track_t;
@@ -66,6 +74,7 @@ typedef struct {
 	char cover_id[SUBSONIC_ID_MAX];
 	int year;
 	int song_count;
+	bool starred;
 } subsonic_album_t;
 
 typedef struct {
@@ -260,6 +269,11 @@ void subsonic_track_key(const char *song_id, char *out, size_t size);
 
 // The audio, at the current quality.
 void subsonic_stream_url(const char *song_id, char *out, size_t size);
+
+// The file exactly as the server holds it (format=raw), whatever streaming
+// quality is chosen, for keeping permanently on the card. False when it could
+// not be built (not signed in, empty id, buffer too small).
+bool subsonic_original_url(const char *song_id, char *out, size_t size);
 
 // The cover, `px` pixels square (300 for lists, 600 for the player). Stable for
 // the session's salt, so it can name a cache file.

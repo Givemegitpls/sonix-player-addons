@@ -9,6 +9,14 @@ rockbox-toolchain/
 spotify/assets/
 spotify/engine-mips/target/
 
+# The Books native reader helper: built from pinned sources by books/addon.mk
+# into books/assets/bin for the card; never committed.
+books/assets/bin/
+
+# The WireGuard helper: built from pinned sources by wireguard/tools/build-helper.py
+# into wireguard/assets/bin for the card; never committed.
+wireguard/assets/bin/
+
 # Caches and local noise
 .ruff_cache/
 .DS_Store

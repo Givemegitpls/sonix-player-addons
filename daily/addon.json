@@ -1,9 +1,9 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Daily",
   "titles": { "Russian": "Трек дня", "English": "Daily", "Italiano": "Brano del giorno" },
   "section": "music",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "icon.png",
   "unload": "leave"
 }

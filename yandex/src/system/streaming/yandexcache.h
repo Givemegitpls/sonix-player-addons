@@ -14,13 +14,14 @@
 // seeking wants to go backwards, and with the file on disk everything else in
 // the player works unchanged -- with what is particular to Yandex:
 //
-//   * the download is one GET, from the first byte to the last. In the fork it
-//     went in ranged windows of 4 MB, because Yandex's storage hosts drop long
-//     connections and a window lost cost four megabytes rather than the track;
-//     this player's http.h cannot ask for a range (no http_stream_open_range,
-//     no http_stream_resume), so the window is gone and a connection the host
-//     drops costs the track. The signed address is still renewed when it is
-//     refused (get-file-info), because those expire;
+//   * the download goes in ranged windows of 4 MB, because Yandex's storage
+//     hosts drop long connections and a window lost costs four megabytes rather
+//     than the track. Each window is a closed Range request; its data streams
+//     into the decrypt/unwrap pipeline, and a dropped or short window continues
+//     from the next byte. A server that ignores Range (200 instead of 206) is
+//     accepted only when it starts at byte 0, the whole file, and fails clearly
+//     at any later offset. The signed address is renewed when it is refused
+//     (get-file-info), because those expire;
 //   * "encraw" files come AES-128-CTR encrypted (zero IV, key from
 //     get-file-info) and are decrypted on the way to the card, so what lands
 //     there is an ordinary .flac or .mp3;
@@ -61,16 +62,20 @@ const char *yandexcache_last_error(void);
 // thread: decrypted, and unwrapped into plain FLAC when it is flac-mp4 --
 // exactly what the cache would hold, for a copy kept elsewhere (yandexdl.h).
 // Gives way to everything being listened to: while the cache or another
-// service downloads, it drops its connection and waits; without a Range request
-// it cannot resume, so the save fails and the track is fetched again when it is
-// asked for (see the note above). One at a time. `progress` (may be NULL) hears the bytes written
-// and the source size (0 while unknown). `samples` (may be NULL) gets a
-// flac-mp4's counted length, 0 otherwise. False with `err` set on failure or
-// after yandexcache_fetch_cancel().
+// service downloads, it drops its connection and waits, then resumes from the
+// same byte with the next ranged window. One at a time. `progress` (may be NULL)
+// hears the bytes written and the source size (0 while unknown). `samples`
+// (may be NULL) gets a flac-mp4's counted length, 0 otherwise. False with `err`
+// set on failure or after yandexcache_fetch_cancel().
 bool yandexcache_fetch(const char *track_id, const yandex_file_t *file, FILE *out, void (*progress)(long written, long total, void *user), void *user, uint64_t *samples, char *err, size_t err_size);
 void yandexcache_fetch_cancel(void);
 
 // The tags beside the file ("<file>.tags") and the cover ("<stem>.jpg").
+// Audio starts first: fetch_track() calls the audio cache first and writes the
+// tags and fetches the cover only after the audio download/prebuffer has begun.
+// A failed cover is logged and skipped; it never blocks the audio.
+void yandexcache_write_tags(const yandex_track_t *track, const char *path);
+void yandexcache_write_cover(const yandex_track_t *track, const char *path);
 void yandexcache_write_sidecars(const yandex_track_t *track, const char *path);
 
 // Whether `path` is in this cache, and which track it is (empty when not).

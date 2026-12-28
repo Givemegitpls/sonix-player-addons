@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: per-server track key, addon cache dir, cardpace-free cache interface, literal errors.
+// Source: siesta5787/sonix-player, branch main, commit c79aeec65f; adapted for subsonic addon: path buffer widened so a permanent Subsonic/<artist>/<album> path fits beside cache paths.
 #ifndef SUBSONICCACHE_H
 #define SUBSONICCACHE_H
 
@@ -41,7 +43,9 @@
 #define SUBSONICCACHE_PRUNE_HEADROOM (96L * 1024 * 1024)
 #define SUBSONICCACHE_CLEAR_EVERY 0
 #define SUBSONICCACHE_PROTECTED_MAX 64
-#define SUBSONICCACHE_PATH_MAX 512
+// Large enough for a permanently saved <card>/Subsonic/<artist>/<album>/<file>
+// path as well as the cache's own short hash names (subsonicplay.c holds both).
+#define SUBSONICCACHE_PATH_MAX 1024
 
 // The cache's directory, "<addon>/cache", as addon_cache_dir() made it. NULL or
 // empty means the card would not have it (read-only, or gone): the cache then
@@ -76,9 +80,11 @@ bool subsoniccache_find(const subsonic_track_t *track, char *out, size_t size);
 bool subsoniccache_start(const subsonic_track_t *track, const char *path);
 const char *subsoniccache_last_error(void);
 
-// The tags and the cover beside the file. Called on the fetch worker once the
-// audio has started arriving -- before the path is handed to the player, so the
-// sheet already has its cover and the star has a song id to write to.
+// The tags and the cover beside the file. Called on the fetch worker AFTER
+// subsoniccache_start() has begun the audio download/prebuffer. The tags are
+// written immediately (the player and the star read them when the track opens);
+// the cover is fetched on a serialised background thread so a slow cover never
+// delays audio or the next track, and cover errors never fail playback.
 void subsoniccache_write_sidecars(const subsonic_track_t *track, const char *path);
 
 bool subsoniccache_owns(const char *path);

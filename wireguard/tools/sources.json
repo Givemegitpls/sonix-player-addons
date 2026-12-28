@@ -1,0 +1,10 @@
+{
+  "wireproxy": {
+    "url": "https://github.com/windtf/wireproxy.git",
+    "branch": "master",
+    "commit": "e00074911d2e8b23bac6b74703fa1a2b522cff2b",
+    "version": "commit-e0007491",
+    "license": "ISC"
+  },
+  "go_toolchain": "go1.25.7"
+}

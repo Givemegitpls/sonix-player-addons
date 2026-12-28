@@ -70,7 +70,7 @@ can stay about the interface.
 
 ```json
 {
-  "api": 1,
+  "api": 2,
   "title": "Subsonic",
   "titles": { "Russian": "Subsonic", "Italiano": "Subsonic" },
   "section": "streaming",
@@ -82,7 +82,7 @@ can stay about the interface.
 
 | key | required | meaning |
 |---|---|---|
-| `api` | yes | the ABI the library was built against; must be `1` today |
+| `api` | yes | the ABI the library was built against; must be `2` today |
 | `title` | yes | the tile's caption |
 | `titles` | no | per-language captions, keyed by the language file's name (`Russian`, `English`, …) |
 | `section` | yes | `music`, `streaming`, `wireless` or `more` – which page the tile lands on |
@@ -354,6 +354,30 @@ a shared array under a mutex, posts its generation number, and the UI thread
 drops an answer whose generation is no longer the newest one.
 
 ## Audio
+
+### Download order for streaming addons
+
+A streaming addon starts the audio first so music plays as soon as possible:
+resolve the media URL, start the audio download/stream (prebuffer where the
+addon does that), and only then write the metadata/tag sidecar and fetch the
+cover. Covers and metadata must never delay the audio or run before it starts;
+a failed cover is not fatal. Do not download many tracks at once: keep one
+audio download at a time (the shared `streamturn` turn and each cache's
+prefetch serialisation), prefetch only the next track after the current
+download has finished, and serialise cover fetches so a queue does not start a
+cover storm in parallel. This keeps startup latency small while catching up
+with metadata/covers during playback; the audio first ordering is used by
+`youtube`, `qobuz`, `tidal`, `subsonic`, `yandex`, `zvuk`, `soundcloud`,
+`youtubemusic` and `piped`. `youtube` and `youtubemusic` fetch audio in
+bounded 256 KB closed Range GETs from the start (first chunk feeds the Opus
+prebuffer; avoids googlevideo throttling/cuts on long full-range responses).
+`yandex` and `zvuk` fetch audio in 4 MB closed Range windows, resembling the
+upstream fork: a drop costs one window, and the player streams each partial
+206 response when the request carried a Range header. `youtube` additionally
+drops clean page cache (`1` to `/proc/sys/vm/drop_caches`, logged as
+`ytcache: page cache dropped`) before starting the audio request. `spotify`
+has no local cover/tag sidecar path (it streams through its engine and
+`radio_play()`).
 
 `radio_play(&station)` is the public way into the audio path, and it is what the
 addons use: `radio.c` owns the transport, the codec detection, the buffering and
@@ -845,6 +869,17 @@ place to find out. This is the state behind the list:
 | `quiz` | yes | played on a device (owner, 2026-11-16/17): the artist difficulty, the library's own separator settings and the back guard were checked there; the merged Survival (hearts and points in one mode, Skip, healing every ten rounds) has only been built, not played (2026-11-17) |
 | `addonstore` | yes | installed, updated and removed addons on a device (owner, 2026-11-16); its self-update is the same rename path |
 | `hopper`, `tower` | no | games from the bidhata fork (self-drawn, no art); built and checked in the simulator, not yet on a device |
+| `books` | yes | reader from lilblock1/Sonix-Books (PDF/EPUB/FB2/MOBI/comics, MuPDF helper + mobi converter); checked on a device (zoom, gestures, prefetch, shelf covers, saved position); released |
+| `soundcloud` | no | service from CookieCaptainD/sonix-player; builds and ABI/exports clean, but could not be checked: SoundCloud API app registration requires Artist Pro and the account got `Application registration is not available for your account`, so there are no client_id/client_secret for the OAuth sign-in |
+| `arcade` | yes | Ribbon-UI arcade hub; builds target/host, exports/ABI clean; released |
+| `hexagon` | yes | original Super Hexagon-style game in landscape with tap-to-turn halves and card music through `audio_play`; built target/host, exports/ABI clean; released |
+| `wireguard` | yes | SOCKS5-over-WireGuard helper (`wireproxy`, ISC) bringing up a local tunnel for the player's `http_proxy_*` API; built target/host, ABI/exports clean; released |
+| `youtubemusic` | no | streaming service (`service: true`, own cache, favourites/playlists/Show album) ported from `trianayulianto/sonix-ap80`; built target/host, ABI/exports clean; needs firmware with raised `SERVICE_MAX`; not yet on a device |
+| `youtube` | yes | direct InnerTube client for regular YouTube (`service: true`, own cache, audio-only via `visionos` client, no poToken; global proxy if active else direct); built target/host, ABI/exports and device tests clean; released |
+| `mines`, `snake`, `arcanoid`, `airhockey` | yes | games from Simplyph0/sonix-plus (`rally` -> `airhockey`, `breakout` -> `arcanoid`); released |
+| `crossyroad` | yes | from davidcharles283-collab/sonix-player; tried on a device (owner, 2026-12-27) and kept/released |
+| `sudoku`, `words` | no | games from Simplyph0/sonix-plus; not kept (owner, 2026-12-27) |
+| `tetris` | yes | from Simplyph0/sonix-plus (renamed from `blocks`), original tile icon, axis-locked gestures, 1.2× level speed ramp; built target/host, exports/ABI clean; released |
 
 A plain `make` builds all of them, and that is deliberate: a developer's machine
 is where the unverified ones are supposed to be tried. A tag cannot smuggle one
@@ -948,6 +983,237 @@ for a repair).
 
 ## The addons in this tree
 
+### Taken from forks (2026-12-26)
+
+Every imported file carries its source in a header comment and in its addon's
+`README.txt` and `NOTICE.md`. The repository/branch/commit map:
+
+- `books` — `lilblock1/Sonix-Books`, branch `codex/common-book-formats`, commit
+  `3b450a4a35` (reader pages, ebook library/search/bookmarks/dictionary/fonts,
+  `tools/native-reader`: `booktool.c`, `build.py`, `sources.json`).
+  `books/icon.png` is byte-for-byte the player's old `assets/icons/ebook.png`.
+- `soundcloud` — `CookieCaptainD/sonix-player`, branch `feat/soundcloud-17`,
+  commits `7010f05cc` and `30ad720185`; its extra-headers behaviour is in the
+  player's single `http_stream_open(st, url, opts)` (API 2).
+- `subsonic` update — `Rekkod-Tree/sonix-player-rekkod-mod`, branch `main`,
+  commit `1db1fa8cc3` (`subsonicsync`, star/scrobble/playlist hooks) and
+  `siesta5787/sonix-player`, branch `main`, commit `c79aeec65f`
+  (`subsonicdl` permanent downloads).
+- `arcade` — `Drane22/Ribbon-UI`, branch `main`, commit `8924aee684`
+  (Arcade hub and six games; 2048 and the Flappy/Gearboy links omitted).
+- `snake`, `mines`, `arcanoid` (renamed from `breakout`), `airhockey` (ported
+  as `rally` and renamed), `sudoku`, `words`, `tetris` (renamed from `blocks`)
+  — `Simplyph0/sonix-plus`, branch `main`, commit
+  `4b7dce0e3c717612b6f92baced13be47bcdd1e17`.
+- `crossyroad` — `davidcharles283-collab/sonix-player`, branch
+  `feat/crossy-road`, commit `ac3486cbdb9d590f72ff0c5eb2afb78ffb582430`.
+- `gearboy` cover art — `CookieCaptainD/sonix-player`, branch
+  `feat/gearboy-game-art`, commit
+  `4ca75e07881c1635537115e8bb82daaca76cec69`.
+- `wireguard` — the addon is original; its helper is
+  `windtf/wireproxy`, branch `master`, commit
+  `e00074911d2e8b23bac6b74703fa1a2b522cff2b` (ISC), cross-compiled static
+  `linux/mipsle` with Go `go1.25.7` pinned in `wireguard/tools/sources.json`
+  (Go 1.26+ adds a 32 MiB FIPS `.noptrbss` that the 57 MiB device cannot load).
+- `youtubemusic` — `trianayulianto/sonix-ap80`, branch `main`, commit
+  `be54bfd15e356512c387aefed83d00f074f52f0a` (same blobs in
+  `Fos4ity/sonix-ap80` `ap80` `36ab20d700`), GPL-3.0: `ytm.c/.h`,
+  `ytmcache.c/.h`, `ytmsync.c/.h`, `ytmpage.c/.h`, `mp4adts`, `webmogg`,
+  `mp4flac`; addon-local `ytmconf`/`ytmi18n`/`ytmthreads`, `common/store`
+  settings, `cardpace` cache writes and `http_stream_open` downloads.
+- `youtube` — original C InnerTube client; reference sources
+  `libre-tube/NewPipeExtractor` `894ae97` and `libre-tube/LibreTube`
+  `4d53e4fe` (GPL-3.0) for client contexts/headers, plus the `youtube`/YTM
+  JSON/worker/cache/remux patterns from this tree's `youtubemusic/`.
+
+### books
+
+`books/` — the ebook reader addon. Reader pages, library, search, recently
+read, New/Reading/Finished badges, named bookmarks/notes, in-book search,
+offline dictionary (`Ebook/Dictionaries`), fonts (`Ebook/Fonts`), and native
+page rendering come from `lilblock1/Sonix-Books`, branch
+`codex/common-book-formats`, commit `3b450a4a35` (GPL-3.0), adapted to the
+addon interface: settings, bookmarks, history and positions live in
+`<card>/Addons/books/state.ini`; metadata and MOBI imports in
+`<card>/Addons/books/cache/`; the helper `sonix_booktool`/`mobitool` is built
+by `books/tools/native-reader/build.py` from pinned MuPDF 1.28.6 (AGPL-3.0),
+libarchive 3.8.11 and libmobi 0.12 into `books/assets/bin/` (the build needs
+`cmake`; the player image carries it, and a host without cmake falls back to
+`uvx cmake`; a portability wrapper supplies `getentropy` for glibc 2.16). Formats: EPUB,
+PDF/XPS/OXPS, FB2/FBZ, CBZ/CBR/CBT, TXT, HTML/MD, DOCX/ODT/RTF and DRM-free
+MOBI/AZW/AZW3; no DRM, OCR or fixed-layout EPUB. While a book is open the side
+buttons are grabbed through `/dev/input/event1` (the `gravity` evdev pattern):
+prev/next turn pages, play/pause opens the menu, volume follows the Reading
+settings (volume, or page turns), power is forwarded; opening a book calls
+`audio_pause()` and leaving keeps it paused. The tile icon is an unchanged copy
+of `assets/icons/ebook.png`; the built-in Books tile is left in place, so the
+addon is a separate More tile. The helper uses a 12 MiB MuPDF heap and renders
+fixed pages at most 560x796, one source pixel per screen pixel at 2x zoom on
+the 320x480 panel (at 960x1280 a scanned manga page needed ~27 MiB of heap and
+the 57 MB player OOMed the helper; 560x796 fits the heap). A fully opaque
+`/SMask` (all 0xff) on a page image is dropped before rendering (MuPDF
+disables subsampling for masked images), and pages wider than tall (two-page
+spreads) are rendered rotated 90 degrees clockwise. Fixed pages zoom in place
+(double tap 1.5x, tap + vertical drag 1:1..2x, plain drag pans the viewport;
+the zoom axis rotates with a spread) and a 700 ms hold in the centre opens the
+menu. Reader state lives in `<card>/Addons/books/state.ini`; the adjacent pages
+are prefetched in the background, the shelf builds covers from the first page
+of PDF/native books, and `Spice and Wolf v01.pdf` (141 MB, 176 pages) was
+opened, paged, zoomed and resumed on a device; the remaining formats were not
+checked there.
+
+### soundcloud
+
+`soundcloud/` — a streaming service addon from
+`CookieCaptainD/sonix-player`, branch `feat/soundcloud-17`, commits
+`7010f05cc`/`30ad720185`: OAuth PKCE account sign-in, search, likes, reposts,
+playlists, favourites mirror and the card cache
+(`<card>/Addons/soundcloud/cache/`, paced with `common/cardpace`). Application
+keys (`client_id`, `client_secret`, `redirect_uri`) live in
+`<card>/Addons/soundcloud/settings.ini`; the session in `session.ini`. The
+player's `src/system/net/http.c/h` has one `http_stream_open(st, url, opts)`
+taking `http_stream_opts_t`; `extra_headers` applies to the first request only,
+so the OAuth token is not forwarded to the CDN. `exports.list` was regenerated
+for it. This is why `SONIX_ADDON_API` is 2: the old three-argument signature is
+gone, all addons are rebuilt together with the player. Albums and playlist
+writes are not in the fork's client; the service table leaves those hooks
+absent. Not released: SoundCloud now requires an Artist Pro subscription to
+register an API application; the owner's account answered `Application
+registration is not available for your account` from the `sc-api-auth` CLI, so
+there were no application keys to try the OAuth sign-in and playback on a
+device.
+
+### arcade
+
+`arcade/` — the Ribbon-UI arcade hub and its six games that this tree did not
+have (`blockmosaic`, `breakwater`, `towerblast`, `prism`, `ribbondrop`,
+`word`) from `Drane22/Ribbon-UI`, branch `main`, commit `8924aee684`. The
+fork's 2048 tile and Flappy Bird/Gearboy links are omitted. Scenery is loaded
+from `assets/arcade/*.rgb565` (the fork's `.incbin` assembly is not built by
+the addon Makefile), and icons/fonts are mapped to the addon's own arrays and
+the exported font faces. Settings use `<card>/Addons/arcade/settings.ini`.
+
+### snake, mines, arcanoid, airhockey, sudoku, words, tetris, crossyroad
+
+New games from the forks, each its own addon in More: the games from
+`Simplyph0/sonix-plus` `main` `4b7dce0e3c` (each carries its own copy of the
+shared gamekit/gamesound files, in the hopper/tower manner) and Crossy Road
+from `davidcharles283-collab/sonix-player` `feat/crossy-road` `ac3486cbdb`
+(sound through the exported `audio_external` path). `rally` was renamed to
+`airhockey` and `blocks` to `tetris`; their earlier settings under
+`Addons/rally/` / `Addons/blocks/` belong to the unreleased ports (Tetris carries
+a `blocks` best-score key over once if the old settings file is copied). The
+tiles of `mines`, `snake`, `arcanoid`, `airhockey` and `tetris` are drawn in the
+player's own tile style (`tools/make_icon.py` in the player); the rest copy the
+fork's icon. Settings and best scores are in `<card>/Addons/<id>/settings.ini`.
+Tetris locks every touch to one axis: the first movement past the deadzone
+chooses horizontal (move only) or vertical (soft/hard-drop only), so finger
+drift during a downward swipe no longer nudges the piece sideways. Difficulty
+is progressive: every 10 lines is a level and the falling interval starts at
+800 ms and is divided by 1.2 per level (`GRAVITY_SPEEDUP` in tetris.c), with a
+16 ms floor.
+Mines, Snake, Breakout, Air Hockey and Crossy Road were tried on a device
+(owner, 2026-12-27) and are in `RELEASE_ADDONS`; Sudoku, Words and Tetris
+(ex-Blocks) were not kept in that run.
+
+### hexagon
+
+`hexagon/` — an original game written for this repository in the style of
+Super Hexagon (no code or art from Terry Cavanagh's game): a player triangle
+orbits a hexagon centre while rotating walls with one gap close in; surviving
+time is the score, speed rises, and the best score lives in
+`<card>/Addons/hexagon/settings.ini`. The page is laid out in landscape and its
+card/controls are drawn turned 90° on the portrait panel (logical top is the
+physical right edge); a tap on the physical top/bottom half turns left/right
+and holding a half turns continuously (a short tap is at least 30°), tapping
+the status card starts/resumes/retries and the corner buttons are pause and
+music. Background music uses the player's own `audio_play()` decoder on card
+files: `<card>/Addons/hexagon/music/` first, else `<card>/Music/`, random
+tracks, leaving any already-playing track alone; a note button toggles it
+(`music` in settings.ini) and `stop()` stops only a track the game started.
+Difficulty follows Open Hexagon's mechanics tuned down for this panel: walls
+keep fixed sides while the background spins (increment every 20 s: wall speed
+1.15→2.4, +0.06; delay 1.25→0.80, -0.005; spin 0.04→0.35, +0.02 with direction
+flip; OHex's `speedMult`/`speedInc`/`delayMult`/`rotationSpeed*`); wall spacing
+follows the perfect-delay formula with a gentler 6.3 pattern factor. On every
+BPM beat the player's orbit briefly expands by 22% (OHex `beatPulse` on
+`status.radius`); BPM comes from Vorbis BPM/TEMPO or ID3 TBPM, falling back to
+`bpm` in settings.ini (140). The tile icon is drawn in the player's own tile
+style. Built target/host, ABI and exports clean; not yet on a device.
+
+### wireguard
+
+`wireguard/` — a Settings → Wireless page that brings up a local WireGuard
+tunnel for other addons' HTTP traffic. The config is
+`<card>/WireGuard/wg0.conf` (standard wg-quick INI); the addon validates it
+without logging key values, writes a mode-0600 wrapper (`WGConfig = <path>`,
+`[Socks5] BindAddress = 127.0.0.1:1080`) that the helper
+`wireproxy` (`windtf/wireproxy`, ISC, pinned commit; static `linux/mipsle`
+Go binary built by `wireguard/tools/build-helper.py` into
+`wireguard/assets/bin/`) reads, and turns the player's proxy on with
+`http_proxy_set("socks5://127.0.0.1:1080")` once the SOCKS5 port answers.
+The Go build caps helper memory for the 57 MiB board (wireguard-go
+`IdealBatchSize` 128→8 through Go overlay, queue 1024→64/64/16, go-socks5
+pool 256→4 KB) and the worker sets the helper's `oom_score_adj=1000`, so an
+OOM kill takes the tunnel rather than the player. If the helper exits or fails
+to start the proxy is cleared (fail closed). The manifest has no
+`"unload": "leave"` and leaving the page does not stop anything:
+the tunnel stays up while the addon library is loaded so other addons keep
+working; stopping happens only from the toggle or in `stop()` (proxy cleared
+first, then SIGTERM/bounded wait/SIGKILL/waitpid, worker joined, temp wrapper
+removed). Needs a player built with the `http_proxy_set`/`http_proxy_clear`/
+`http_proxy_active` exports (firmware `1.3.4/6c4c374e` or newer; API stays 2).
+Not yet on a device, not in `RELEASE_ADDONS`; the tile icon is drawn in the
+player's own tile style.
+
+### youtubemusic
+
+`youtubemusic/` — YouTube Music **streaming service** in the Streaming section
+(`"service": true`, `owns_paths`/`cache_path` `<card>/Addons/youtubemusic/cache/`),
+ported from `trianayulianto/sonix-ap80` `main` `be54bfd1` (same source in
+`Fos4ity/sonix-ap80` `ap80`). It exports `sonix_addon_service_entry`: cache
+dir/ownership/track ids, downloading/network-wanted, clear-on-exit/wipe,
+favourites and playlists via its sync mirror, and "Show album"; the player's
+star/source/queue/export/factory-reset hooks therefore work as with the other
+services. Anonymous search, new releases, albums, artists, playlists, Start Mix
+and track playback work without an account; OAuth device-code sign-in needs the
+user's own `client_id`/`client_secret` in `<card>/Addons/youtubemusic/settings.ini`
+(session in `session.ini`, mode 0600, never shipped or logged). Playback downloads
+with `http_stream_open` into the cache, paced by `common/cardpace`, remuxed to
+AAC ADTS or Opus Ogg; the player's `audio_play` handles playback. No music is
+bundled. Not yet on a device; needs the player firmware with raised `SERVICE_MAX`
+(ytm as a service plus the declared paths overflowed 8), then search/streaming
+and TLS/card pacing need a device run.
+
+### youtube
+
+`youtube/` — direct InnerTube client for regular YouTube in the Streaming
+section: video/channel/playlist search, channel and playlist pages, video
+details, and audio-only playback (Opus or AAC) downloaded to
+`<card>/Addons/youtube/cache/` with `common/cardpace` and remuxed through
+`webmogg`/`mp4adts` into the player queue. Ogg Opus plays while it downloads:
+the cache returns the path after a 128 KB prebuffer and the player's Opus
+decoder reads the growing file through `growfile` (non-seekable while growing;
+duration from the sidecar `duration=`), so long videos stream radio-style; AAC
+still waits for the whole file. Manifest `"service": true` with
+`owns_paths`/`cache_path` `Addons/youtube/cache/` and cache-only service hooks
+(no account hooks/badge). Catalogue/search uses WEB at
+`www.youtube.com/youtubei/v1/`; playback asks mobile clients in
+`<card>/Addons/youtube/settings.ini` (`player_clients`, default starting
+`visionos`) at `youtubei.googleapis.com/youtubei/v1/player`; no poToken is
+generated (`YouTube refused playback (bot check)` on refusal). Requests go
+Networking is player-wide: `http.c` keeps one global proxy slot; when a proxy
+is active (set by whichever proxy addon is running, e.g. WireGuard) every
+player and addon HTTP(S) request goes through it, and when none is active they
+go direct. Addons must not install their own proxy or clear somebody else's;
+`youtube` has no per-addon proxy setting (an old `proxy` key in its
+settings.ini is ignored). Turning the proxy addon off clears the slot, the key
+indicator disappears and network requests go direct.
+Live host tests through the proxy (search/browse/details, `visionos` Opus/AAC
+URLs, full download and remux) passed; not yet on a device. References:
+`libre-tube/NewPipeExtractor` `894ae97` and `libre-tube/LibreTube` `4d53e4fe`
+(GPL-3.0).
+
 ### subsonic
 
 `subsonic/` – the user's own library on their own server.
@@ -986,10 +1252,17 @@ the sleep timer, the USB export and a factory reset know those files: `cache_dir
 `owns_path`, `track_id`, `downloading`, `network_wanted`, `clear_on_exit`,
 `wipe`, `fav_*`, `album_id`, `open_album`.
 
-What does not: cover art in the list rows (the sheet's cover comes from the
-cached file), scrobbling (the client has the calls; the pages do not offer them
-yet), a badge over the artwork (this player's icon set has no Subsonic mark),
-and "Add to playlist" (no `playlists_*` in the service table).
+Updated 2026-12-26 from two forks: `Rekkod-Tree/sonix-player-rekkod-mod`
+`main` `1db1fa8cc3` added the star mirror (track and album with Undo),
+scrobbling on track change, playlist hooks in the service table, "Play next" /
+"Add to end", row covers and the track/album action sheets;
+`siesta5787/sonix-player` `main` `c79aeec65f` added `subsonicdl`: permanent
+downloads of albums, playlists and the starred list into
+`<card>/Subsonic/<artist>/<album>/...` (original files, skipped when already
+present, paced with `common/cardpace`, cancelled from the home screen). The
+`Subsonic` folder is user data, not an addon cache; the player's library scan
+picks it up. Still absent: Jellyfin/Plex/Emby/Nextcloud providers, ratings and
+lyrics from the other fork branches, and a Subsonic badge over the artwork.
 
 ### hello
 
@@ -1039,6 +1312,12 @@ player's configuration:
   settings belong next to the addon, and a card taken to another player takes its
   palette with it. A key the file does not have yet is read from the old section
   once, so a card written before the move keeps its choice.
+
+Cover art: from `CookieCaptainD/sonix-player`, branch
+`feat/gearboy-game-art`, commit `4ca75e0788`. A ROM's cover is looked up at
+`<ROM dir>/Cover Art/<rom basename>.{png,jpg,jpeg}` and loaded asynchronously
+(`cover_load_image_memory`); the worker is joined/abandoned on screen unload
+and in `stop()`.
 
 ### dino
 

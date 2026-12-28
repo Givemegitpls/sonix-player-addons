@@ -31,9 +31,11 @@ Every addon compiles in CI when something it depends on changes
 A docs-only push builds nothing.
 
 `RELEASE_ADDONS` in `.github/workflows/addons.yml` is the gate for packing and
-releasing: `2048 addonstore cassette daily dino flappybird gearboy gravity
-qobuz subsonic tictactoe yandex`. Everything else — `piped`, `zvuk`, `tidal`,
-`spotify` — still compiles, but is never packed into the CI artifact and cannot
+releasing: `2048 addonstore airhockey arcade arcanoid books cassette crossyroad
+daily dino flappybird gearboy gravity hexagon hopper ipod mines qobuz quiz snake
+subsonic tetris tictactoe tower wireguard yandex youtube`. Everything else —
+`piped`, `zvuk`, `tidal`, `soundcloud`, `spotify`, `sudoku`, `words`,
+`youtubemusic` — still compiles, but is never packed into the CI artifact and cannot
 be released: a tag `<id>-v<version>` naming an addon outside the list fails the
 `changes` job with that reason. Do not add an addon to the list without a device
 run to point at — `docs/ADDONS.md`, "What is built, and what is released".

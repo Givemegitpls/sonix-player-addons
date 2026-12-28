@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3
+// (worker stop helper adapted for the subsonic addon).
 #ifndef SUBSONICSTOP_H
 #define SUBSONICSTOP_H
 

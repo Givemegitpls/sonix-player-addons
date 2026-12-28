@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "title": "YouTube",
+  "titles": { "Russian": "YouTube" },
+  "section": "streaming",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave",
+  "service": true,
+  "owns_paths": ["Addons/youtube/cache/"],
+  "cache_path": "Addons/youtube/cache/"
+}

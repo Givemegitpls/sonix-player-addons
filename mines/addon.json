@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "title": "Mines",
+  "titles": { "Russian": "Сапёр" },
+  "section": "more",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave"
+}

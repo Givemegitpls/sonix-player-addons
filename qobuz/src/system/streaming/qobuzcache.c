@@ -858,7 +858,7 @@ bool qobuzcache_start(long track_id, const char *url, const char *mime, int dura
 	active_track_id = d->track_id;
 	pthread_mutex_unlock(&active_lock);
 
-	if (!http_stream_open(&d->stream, url, FETCH_TIMEOUT_SECS)) {
+	if (!http_stream_open(&d->stream, url, &(http_stream_opts_t){ .timeout_secs = FETCH_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		fprintf(stderr, "qobuzcache: %ld does not open%s%s\n", track_id, why && why[0] ? ": " : "",
 				why && why[0] ? why : "");
@@ -1095,6 +1095,11 @@ bool qobuzcache_stop(void) {
 // sidecar files: what the API knows and the audio file does not
 // ---------------------------------------------------------------------------
 
+// One cover request at a time: the prefetch thread and the selected-track
+// worker both call this while audio is downloading, and two covers in parallel
+// would compete with the audio stream for the network.
+static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER;
+
 const char *qobuzcache_dir(void) { return cache_dir[0] ? cache_dir : NULL; }
 
 bool qobuzcache_owns(const char *path) {
@@ -1103,7 +1108,7 @@ bool qobuzcache_owns(const char *path) {
 
 void qobuzcache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
 							   const char *album, const char *album_id, int track_number, const char *cover_url) {
-	if (!qobuzcache_ready()) {
+	if (!qobuzcache_ready() || !ensure_dir()) {
 		return;
 	}
 
@@ -1153,14 +1158,17 @@ void qobuzcache_write_sidecars(long track_id, const char *mime, const char *titl
 	const char *dot = strrchr(path, '.');
 	snprintf(cover, sizeof(cover), "%.*s.jpg", dot ? (int)(dot - path) : (int)strlen(path), path);
 
+	pthread_mutex_lock(&cover_lock);
 	struct stat st;
 	if (stat(cover, &st) == 0 && st.st_size > 0) {
+		pthread_mutex_unlock(&cover_lock);
 		return; // already downloaded
 	}
 
 	char *body = NULL;
 	size_t len = 0;
 	if (!http_get(cover_url, &body, &len, 4 * 1024 * 1024, FETCH_TIMEOUT_SECS) || !body) {
+		pthread_mutex_unlock(&cover_lock);
 		return;
 	}
 
@@ -1170,4 +1178,5 @@ void qobuzcache_write_sidecars(long track_id, const char *mime, const char *titl
 		fclose(img);
 	}
 	free(body);
+	pthread_mutex_unlock(&cover_lock);
 }

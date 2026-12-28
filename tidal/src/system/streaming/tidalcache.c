@@ -534,26 +534,16 @@ long tidalcache_track_id(const char *path) {
 	return id;
 }
 
-void tidalcache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
-							   const char *album, const char *album_id, int track_number, const char *cover_url) {
-	if (!tidalcache_ready()) {
+// One cover request at a time: the prefetch thread and the selected-track
+// worker both call this while audio is downloading, and two covers in parallel
+// would compete with the audio stream for the network.
+static pthread_mutex_t cover_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void write_sidecars_at(const char *path, const char *title, const char *artist, const char *album,
+							  const char *album_id, int track_number, const char *cover_url) {
+	if (!ensure_dir()) {
 		return;
 	}
-
-	// The real file, not the one the MIME type would suggest.
-	//
-	// For a hi-res track the two differ: the DASH manifest declares
-	// "audio/mp4" (the wrapper), but after mp4flac the wrapper is gone and the
-	// file on the card is named .flac. Trusting the MIME type would put the
-	// tags in "<id>.m4a.tags", which nothing reads.
-	char path[512];
-	if (!tidalcache_find(track_id, path, sizeof(path))) {
-		tidalcache_path(track_id, mime, path, sizeof(path));
-	}
-	if (!path[0]) {
-		return;
-	}
-
 	char tags[544];
 	snprintf(tags, sizeof(tags), "%.500s.tags", path);
 
@@ -599,12 +589,14 @@ void tidalcache_write_sidecars(long track_id, const char *mime, const char *titl
 	const char *dot = strrchr(path, '.');
 	snprintf(cover, sizeof(cover), "%.*s.jpg", dot ? (int)(dot - path) : (int)strlen(path), path);
 
+	pthread_mutex_lock(&cover_lock);
 	int want_px = tidal_cover_px();
 	char had[16] = "";
 	bool same_size = read_tag(path, "cover_px", had, sizeof(had)) && atoi(had) == want_px;
 
 	struct stat st;
 	if (same_size && stat(cover, &st) == 0 && st.st_size > 0) {
+		pthread_mutex_unlock(&cover_lock);
 		return; // already fetched, and at this size
 	}
 
@@ -614,6 +606,7 @@ void tidalcache_write_sidecars(long track_id, const char *mime, const char *titl
 		const char *why = http_last_error();
 		fprintf(stderr, "tidalcache: cover '%s' not downloaded: %s\n", cover_url,
 				why && why[0] ? why : "no reason given");
+		pthread_mutex_unlock(&cover_lock);
 		return;
 	}
 
@@ -623,6 +616,47 @@ void tidalcache_write_sidecars(long track_id, const char *mime, const char *titl
 		fclose(img);
 	}
 	free(body);
+	pthread_mutex_unlock(&cover_lock);
+}
+
+void tidalcache_write_sidecars(long track_id, const char *mime, const char *title, const char *artist,
+							   const char *album, const char *album_id, int track_number, const char *cover_url) {
+	if (!tidalcache_ready()) {
+		return;
+	}
+
+	// The real file, not the one the MIME type would suggest.
+	//
+	// For a hi-res track the two differ: the DASH manifest declares
+	// "audio/mp4" (the wrapper), but after mp4flac the wrapper is gone and the
+	// file on the card is named .flac. Trusting the MIME type would put the
+	// tags in "<id>.m4a.tags", which nothing reads.
+	char path[512];
+	if (!tidalcache_find(track_id, path, sizeof(path))) {
+		tidalcache_path(track_id, mime, path, sizeof(path));
+	}
+	if (!path[0]) {
+		return;
+	}
+	write_sidecars_at(path, title, artist, album, album_id, track_number, cover_url);
+}
+
+void tidalcache_write_sidecars_for_stream(long track_id, const tidal_stream_t *stream, const char *title,
+										  const char *artist, const char *album, const char *album_id, int track_number,
+										  const char *cover_url) {
+	if (!tidalcache_ready() || !stream) {
+		return;
+	}
+
+	// Before the download starts there is no file to find yet, so use the
+	// extension tidalcache_start() will give it: for a hi-res DASH track that
+	// is the unwrapped FLAC name, not the "audio/mp4" wrapper's .m4a.
+	char path[512];
+	path_with_ext(track_id, tidalcache_extension(stream), path, sizeof(path));
+	if (!path[0]) {
+		return;
+	}
+	write_sidecars_at(path, title, artist, album, album_id, track_number, cover_url);
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,7 +1058,7 @@ static bool start_dash(download_t *d, bool *consumed, char *out, size_t size) {
 }
 
 static bool start_file(download_t *d, bool *consumed, int duration_secs, char *out, size_t size) {
-	if (!http_stream_open(&d->http, d->stream.url, FETCH_TIMEOUT_SECS)) {
+	if (!http_stream_open(&d->http, d->stream.url, &(http_stream_opts_t){ .timeout_secs = FETCH_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		fprintf(stderr, "tidalcache: %ld does not open%s%s\n", d->track_id, why && why[0] ? ": " : "",
 				why && why[0] ? why : "");

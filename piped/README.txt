@@ -31,6 +31,9 @@ FILES
                               the page, empty = automatic
   Addons/piped/cache/         downloaded tracks, their tags and covers
 
+  Audio starts first: tags and cover follow the audio download, so nothing
+  delays the first note. Only one track is transferred at a time.
+
 FULL INSTRUCTIONS
   https://github.com/Givemegitpls/sonix-player-addons/blob/main/docs/SETUP.md#8-piped
 
@@ -66,6 +69,10 @@ Piped - аддон для Sonix Player (TempoTec V3 Analog)
   Addons/piped/settings.ini   используемый инстанс и добавленные на странице
                               адреса, пусто = автоматически
   Addons/piped/cache/         скачанные треки, их теги и обложки
+
+  Сначала начинается звук: теги и обложка загружаются после скачивания
+  аудио, чтобы не задерживать первую ноту. За раз передаётся только один
+  трек.
 
 ПОДРОБНАЯ ИНСТРУКЦИЯ
   https://github.com/Givemegitpls/sonix-player-addons/blob/main/docs/SETUP.md#8-piped

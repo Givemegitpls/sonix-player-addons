@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "title": "SoundCloud",
+  "titles": { "Russian": "SoundCloud", "Italiano": "SoundCloud" },
+  "section": "streaming",
+  "order": 5,
+  "version": "0.1",
+  "icon": "icon.png",
+  "service": true,
+  "owns_paths": ["Addons/soundcloud/cache/"],
+  "cache_path": "Addons/soundcloud/cache/"
+}

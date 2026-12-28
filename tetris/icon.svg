@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <!-- Original tetromino glyph for the Tetris tile: four rounded cells of a T piece. -->
+  <g fill="#ffffff">
+    <rect x="37" y="20" width="22" height="22" rx="3"/>
+    <rect x="11" y="46" width="22" height="22" rx="3"/>
+    <rect x="37" y="46" width="22" height="22" rx="3"/>
+    <rect x="63" y="46" width="22" height="22" rx="3"/>
+  </g>
+</svg>

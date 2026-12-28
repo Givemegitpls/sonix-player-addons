@@ -170,13 +170,26 @@ bool pplay_ready(const char *id) {
 // sidecars
 // ---------------------------------------------------------------------------
 
+static void tags_path_for(const char *path, char *out, size_t size) { join_path(out, size, path, ".tags", ""); }
+
+static void cover_path_for(const char *path, char *out, size_t size) {
+	out[0] = '\0';
+	size_t n = strlen(path);
+	if (n < 5) {
+		return;
+	}
+	char base[YPLAY_PATH_MAX];
+	snprintf(base, sizeof(base), "%.*s", (int)(n - 4), path);
+	join_path(out, size, base, ".jpg", "");
+}
+
 // metadata.c reads "<file>.tags" after the file's own tags and lets it win;
 // this is the only place the title and the artist can come from, because an
 // itag 18 stream carries neither.
 static void write_tags(const char *path, const pgw_track_t *track) {
 	char tags[YPLAY_PATH_MAX];
 	char tmp[YPLAY_PATH_MAX];
-	join_path(tags, sizeof(tags), path, ".tags", "");
+	tags_path_for(path, tags, sizeof(tags));
 	join_path(tmp, sizeof(tmp), tags, ".tmp", "");
 	FILE *f = fopen(tmp, "w");
 	if (!f) {
@@ -211,15 +224,12 @@ static void fetch_cover(const char *path, const pgw_track_t *track) {
 		free(body);
 		return;
 	}
-	size_t n = strlen(path);
-	if (n < 5) {
+	char cover[YPLAY_PATH_MAX];
+	cover_path_for(path, cover, sizeof(cover));
+	if (!cover[0]) {
 		free(body);
 		return;
 	}
-	char base[YPLAY_PATH_MAX];
-	snprintf(base, sizeof(base), "%.*s", (int)(n - 4), path);
-	char cover[YPLAY_PATH_MAX];
-	join_path(cover, sizeof(cover), base, ".jpg", "");
 	char tmp[YPLAY_PATH_MAX];
 	join_path(tmp, sizeof(tmp), cover, ".tmp", "");
 	FILE *f = fopen(tmp, "wb");
@@ -345,7 +355,7 @@ static void *download_main(void *arg) {
 		streamturn_acquire();
 		turn = true;
 		st = malloc(sizeof(*st));
-		ok = st && http_stream_open(st, track.url, YPLAY_TIMEOUT);
+		ok = st && http_stream_open(st, track.url, &(http_stream_opts_t){ .timeout_secs = YPLAY_TIMEOUT });
 		if (ok) {
 			pthread_mutex_lock(&lock);
 			active_stream = st;
@@ -411,6 +421,9 @@ static void *download_main(void *arg) {
 
 	if (ok) {
 		remove(part);
+		// Audio is complete; tags and cover follow it so nothing delays the
+		// download or the first note. Only this single worker fetches them,
+		// so cover requests are naturally serialised.
 		write_tags(path, &track);
 		fetch_cover(path, &track);
 		long took_ms = cardpace_elapsed_ms(&pace);

@@ -14,6 +14,14 @@ SIGN IN
   tools, Network tab, any API request (user/login), Headers, Request Headers,
   x-user-auth-token.
 
+PLAYBACK
+  Tapping a track starts its audio download and prebuffer first, and only then
+  writes the tags sidecar and fetches the cover, so cover network requests do
+  not delay the music; a track prefetched for the queue follows the same order.
+  Only one audio download runs at a time, and cover fetches are serialized so
+  they do not fan out across the queue. If a cover fails, the audio still
+  downloads and plays.
+
 FILES
   Addons/qobuz/token.txt      the token you paste
   Addons/qobuz/session.ini    the accepted account
@@ -38,6 +46,14 @@ Qobuz - аддон для Sonix Player (TempoTec V3 Analog)
   Токен берётся из веб-плеера: play.qobuz.com в браузере, инструменты
   разработчика, вкладка Network, любой запрос к API (user/login), Headers,
   Request Headers, x-user-auth-token.
+
+ВОСПРОИЗВЕДЕНИЕ
+  При нажатии на трек сначала стартуют загрузка звука и prebuffer, и только
+  затем записываются теги и скачивается обложка, чтобы запросы обложек не
+  задерживали музыку; трек, предзагружаемый для очереди, идёт в том же порядке.
+  Одновременно идёт только одна загрузка звука, а загрузки обложек
+  сериализованы и не запускаются параллельно для всей очереди. Если обложка не
+  скачалась, звук всё равно загружается и играет.
 
 ФАЙЛЫ
   Addons/qobuz/token.txt      вписанный токен

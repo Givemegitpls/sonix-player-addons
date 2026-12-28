@@ -1769,10 +1769,10 @@ static void probe_file(const char *url, char *out, size_t size) {
 	}
 	char host[96];
 	host_of(url, host, sizeof(host));
-	// A plain open: this player's http.h takes no caller headers for a stream
-	// and no Range, so the probe asks for the file from its first byte with the
-	// player's own User-Agent (see zvukcompat.h).
-	bool open = http_stream_open(st, url, ZVUK_TIMEOUT_SECS);
+	// A plain open: the diagnostic asks for the file from its first byte with
+	// the player's own User-Agent; the cache's downloads use the browser
+	// headers and Range windows instead (zvukcache.c).
+	bool open = http_stream_open(st, url, &(http_stream_opts_t){ .timeout_secs = ZVUK_TIMEOUT_SECS });
 	if (!open) {
 		const char *why = http_last_error();
 		printf("zvuk: diag file at %s -> refused (%s)\n", host, why && why[0] ? why : "no answer");

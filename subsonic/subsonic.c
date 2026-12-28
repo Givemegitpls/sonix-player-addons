@@ -1,3 +1,5 @@
+// Source: Rekkod-Tree/sonix-player-rekkod-mod, branch main, commit 1db1fa8cc3; adapted for subsonic addon: multi-server files in Addons/subsonic/servers, addon settings store, no tr()/player config.
+// Source: siesta5787/sonix-player, branch main, commit c79aeec65f; adapted for subsonic addon: album artist, disc, size and content type of a song, subsonic_original_url(), scrobble timestamp.
 #include "subsonic.h"
 
 #include <dirent.h>
@@ -227,6 +229,22 @@ void subsonic_stream_url(const char *song_id, char *out, size_t size) {
 		break;
 	}
 	build_url(&s, "stream", extra, out, size);
+}
+
+bool subsonic_original_url(const char *song_id, char *out, size_t size) {
+	if (size) {
+		out[0] = '\0';
+	}
+	if (!song_id || !song_id[0]) {
+		return false;
+	}
+	session_t s;
+	session_copy(&s);
+	char id[SUBSONIC_ID_MAX * 3];
+	http_url_encode(song_id, id, sizeof(id));
+	char extra[SUBSONIC_ID_MAX * 3 + 32];
+	snprintf(extra, sizeof(extra), "&id=%s&format=raw", id);
+	return build_url(&s, "stream", extra, out, size);
 }
 
 void subsonic_cover_url(const char *cover_id, int px, char *out, size_t size) {
@@ -1207,12 +1225,28 @@ static void read_track(const json_doc_t *doc, int obj, subsonic_track_t *t) {
 	read_id(doc, obj, "albumId", t->album_id, sizeof(t->album_id));
 	read_id(doc, obj, "coverArt", t->cover_id, sizeof(t->cover_id));
 	json_obj_str(doc, obj, "suffix", t->suffix, sizeof(t->suffix));
+	json_obj_str(doc, obj, "contentType", t->content_type, sizeof(t->content_type));
 	t->duration = (int)json_obj_long(doc, obj, "duration", 0);
 	t->track_number = (int)json_obj_long(doc, obj, "track", 0);
+	t->disc = (int)json_obj_long(doc, obj, "discNumber", 0);
+	json_obj_str(doc, obj, "displayAlbumArtist", t->album_artist, sizeof(t->album_artist));
+	if (!t->album_artist[0]) {
+		json_obj_str(doc, obj, "albumArtist", t->album_artist, sizeof(t->album_artist));
+	}
+	t->size = (long)json_obj_llong(doc, obj, "size", 0);
 	t->bit_rate = (int)json_obj_long(doc, obj, "bitRate", 0);
 	t->starred = json_get(doc, obj, "starred") >= 0;
 	if (!t->title[0]) {
 		json_obj_str(doc, obj, "name", t->title, sizeof(t->title));
+	}
+	if (!t->title[0] && t->id[0]) {
+		snprintf(t->title, sizeof(t->title), "%s", t->id);
+	}
+	if (!t->artist[0] && t->album[0]) {
+		snprintf(t->artist, sizeof(t->artist), "%.*s", (int)sizeof(t->artist) - 1, t->album);
+	}
+	if (!t->album_artist[0]) {
+		snprintf(t->album_artist, sizeof(t->album_artist), "%s", t->artist);
 	}
 }
 
@@ -1227,6 +1261,7 @@ static void read_album(const json_doc_t *doc, int obj, subsonic_album_t *a) {
 	read_id(doc, obj, "coverArt", a->cover_id, sizeof(a->cover_id));
 	a->year = (int)json_obj_long(doc, obj, "year", 0);
 	a->song_count = (int)json_obj_long(doc, obj, "songCount", 0);
+	a->starred = json_get(doc, obj, "starred") >= 0;
 }
 
 static void read_artist(const json_doc_t *doc, int obj, subsonic_artist_t *a) {
@@ -1455,10 +1490,13 @@ bool subsonic_star(const char *id, bool album, bool want) {
 }
 
 bool subsonic_scrobble(const char *song_id, bool submission) {
-	char extra[SUBSONIC_ID_MAX * 3 + 64];
+	char extra[SUBSONIC_ID_MAX * 3 + 96];
 	id_param("id", song_id, extra, sizeof(extra));
 	size_t len = strlen(extra);
-	snprintf(extra + len, sizeof(extra) - len, "&submission=%s", submission ? "true" : "false");
+	// Milliseconds since the epoch as a 64-bit number: `long` is 32 bits on the
+	// device and would wrap. Subsonic accepts the optional time parameter.
+	snprintf(extra + len, sizeof(extra) - len, "&submission=%s&time=%lld", submission ? "true" : "false",
+			 (long long)time(NULL) * 1000LL);
 	return simple_call("scrobble", extra);
 }
 

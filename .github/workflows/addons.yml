@@ -66,7 +66,7 @@ permissions:
 env:
   IMAGE: tempotec-player-build:ci
   # The only addons that are packed or published. Everything else still builds.
-  RELEASE_ADDONS: 2048 addonstore cassette daily dino flappybird gearboy gravity hopper ipod qobuz quiz subsonic tictactoe tower yandex
+  RELEASE_ADDONS: 2048 addonstore airhockey arcade arcanoid books cassette crossyroad daily dino flappybird gearboy gravity hexagon hopper ipod mines qobuz quiz snake subsonic tetris tictactoe tower wireguard yandex youtube
 
 jobs:
   changes:
@@ -210,6 +210,19 @@ jobs:
       # through the `lvgl` goal.
       - name: LVGL
         run: make lvgl
+
+      # The Books helper is MuPDF + libarchive + libmobi cross-compiled from
+      # pinned commits; the sources and objects are large and change only when
+      # the helper inputs change. The stamp keeps `make target` from rebuilding
+      # it when the cache is restored.
+      - name: Cache Books native reader
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/native-books
+            build/target/books-native.stamp
+            books/assets/bin
+          key: books-native-${{ hashFiles('books/tools/native-reader/build.py', 'books/tools/native-reader/booktool.c', 'books/tools/native-reader/sources.json', 'sonix-player/sonix-player/docker/Dockerfile') }}
 
       - name: Build what changed
         env:

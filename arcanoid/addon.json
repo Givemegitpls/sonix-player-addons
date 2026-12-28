@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "title": "Arcanoid",
+  "titles": { "Russian": "Арканоид" },
+  "section": "more",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave"
+}

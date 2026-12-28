@@ -291,8 +291,26 @@ static void track_details(yandexlist_t *q, const char *id, yandex_track_t *out) 
 	}
 }
 
+// Details already in the queue, with no network page fetch: audio goes first,
+// and the metadata page is fetched after the audio has started when missing.
+static bool track_known(yandexlist_t *q, const char *id, yandex_track_t *out) {
+	memset(out, 0, sizeof(*out));
+	out->available = true;
+	snprintf(out->id, sizeof(out->id), "%s", id);
+	int index = yandexlist_find(q, id);
+	if (index < 0) {
+		return false;
+	}
+	if (yandexlist_track(q, index, out)) {
+		return true;
+	}
+	yandexlist_ids(q, index, out->id, sizeof(out->id), out->album_id, sizeof(out->album_id));
+	return false;
+}
+
 // Starts the download of track `t` and returns its real path. The codec, and
-// so the extension, is only known now.
+// so the extension, is only known now. Audio goes first: the download and
+// prebuffer start before any tag sidecar or cover request.
 static bool fetch_track(const yandex_track_t *t, char *path, size_t size, char *error, size_t error_size) {
 	if (yandexcache_find(t->id, path, size)) {
 		return true; // prefetched under its real name: no need to ask again
@@ -309,10 +327,31 @@ static bool fetch_track(const yandex_track_t *t, char *path, size_t size, char *
 		streamerr_describe("yandex", yandexcache_last_error(), error, error_size);
 		return false;
 	}
-	yandexcache_write_sidecars(t, path);
 	// Spared by the ceiling's prune until the queue knows about it.
 	yandexcache_note_played(path);
 	return true;
+}
+
+// Tags and cover after the audio has started. Missing queue details are fetched
+// after the audio too, never before it. The cover is serialized and a failure
+// never affects playback.
+static void sidecars_after_audio(const job_t *job, const yandex_track_t *known, bool had_details,
+								 bool tags_written, const char *path) {
+	yandex_track_t full = *known;
+	if (!had_details) {
+		pthread_mutex_lock(&queue_lock);
+		bool current = job->generation == queue_generation;
+		yandexlist_t *q = current ? yandexlist_ref(queue) : NULL;
+		pthread_mutex_unlock(&queue_lock);
+		if (q) {
+			track_details(q, job->id, &full);
+			yandexlist_free(q);
+		}
+	}
+	if (!tags_written && full.title[0]) {
+		yandexcache_write_tags(&full, path);
+	}
+	yandexcache_write_cover(&full, path);
 }
 
 // Whatever is coming down gives way to what is wanted now -- unless it is
@@ -337,8 +376,23 @@ static void *worker_main(void *arg) {
 		pthread_mutex_lock(&job_lock);
 		running_kind = JOB_NONE;
 		running_id[0] = '\0';
-		while (!stopping && play_pending.kind == JOB_NONE && fetch_pending.kind == JOB_NONE && metadata_pending.kind == JOB_NONE) {
-			pthread_cond_wait(&job_cond, &job_lock);
+		// A metadata lookup waits while an audio download is in flight: it is
+		// never opened alongside the stream. A play/fetch job that arrives
+		// meanwhile still takes priority and wakes the loop.
+		while (!stopping && play_pending.kind == JOB_NONE && fetch_pending.kind == JOB_NONE &&
+			   (metadata_pending.kind == JOB_NONE || yandexcache_busy())) {
+			if (metadata_pending.kind != JOB_NONE) {
+				struct timespec until;
+				clock_gettime(CLOCK_REALTIME, &until);
+				until.tv_nsec += 200 * 1000 * 1000;
+				if (until.tv_nsec >= 1000000000L) {
+					until.tv_sec++;
+					until.tv_nsec -= 1000000000L;
+				}
+				pthread_cond_timedwait(&job_cond, &job_lock, &until);
+			} else {
+				pthread_cond_wait(&job_cond, &job_lock);
+			}
 		}
 		if (stopping) {
 			// A job still queued is dropped rather than started: its answer
@@ -380,11 +434,19 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 		yandex_track_t t;
-		track_details(q, job.id, &t);
+		bool had_details;
+		if (job.kind == JOB_METADATA) {
+			track_details(q, job.id, &t);
+			had_details = t.title[0] != '\0';
+		} else {
+			had_details = track_known(q, job.id, &t);
+		}
 		yandexlist_free(q);
 		if (job.kind == JOB_PLAY || (job.kind == JOB_FETCH && job.waiting)) {
 			abandon_unless(job.id);
 		}
+		char side_path[512] = "";
+		bool tags_written = false;
 		if (job.kind == JOB_METADATA) {
 			snprintf(r->path, sizeof(r->path), "%s", job.path);
 			r->ok = t.title[0] != '\0';
@@ -396,11 +458,25 @@ static void *worker_main(void *arg) {
 			// for the same track again, forever.
 			snprintf(r->want, sizeof(r->want), "%s", job.path);
 			r->ok = fetch_track(&t, r->path, sizeof(r->path), r->error, sizeof(r->error));
+			if (r->ok) {
+				snprintf(side_path, sizeof(side_path), "%s", r->path);
+				if (had_details) {
+					yandexcache_write_tags(&t, side_path);
+					tags_written = true;
+				}
+			}
 		}
-		if (!r->ok && job.kind != JOB_METADATA) {
+		bool ok = r->ok;
+		if (!ok && job.kind != JOB_METADATA) {
 			fprintf(stderr, "yandex: fetching %s failed: %s\n", job.id, r->error);
 		}
-		if (!gui_post(job.kind == JOB_PLAY ? play_done_async : fetch_done_async, r)) {
+		// Hand the audio result back first: playback starts immediately, then
+		// the cover (and any missing metadata page) is written afterwards.
+		bool posted = gui_post(job.kind == JOB_PLAY ? play_done_async : fetch_done_async, r);
+		if (ok && job.kind != JOB_METADATA) {
+			sidecars_after_audio(&job, &t, had_details, tags_written, side_path);
+		}
+		if (!posted) {
 			free(r);
 		}
 	}
@@ -466,6 +542,11 @@ static void request_metadata(const char *path, bool current) {
 		return;
 	}
 	adopt_id(id);
+	// Metadata is fetched before a track's audio starts, or while no audio
+	// stream is running; it is never opened alongside a download.
+	if (yandexcache_busy()) {
+		return;
+	}
 	// Current wins over a pending next lookup; next never displaces current.
 	submit(JOB_METADATA, id, current, path);
 }
@@ -473,6 +554,17 @@ static void request_metadata(const char *path, bool current) {
 static bool worker_fetching(void) {
 	pthread_mutex_lock(&job_lock);
 	bool busy = play_pending.kind != JOB_NONE || fetch_pending.kind != JOB_NONE || running_kind != JOB_NONE;
+	pthread_mutex_unlock(&job_lock);
+	return busy;
+}
+
+bool yandexplay_network_busy(void) {
+	if (yandexcache_busy() || yandexcache_network_wanted()) {
+		return true;
+	}
+	pthread_mutex_lock(&job_lock);
+	bool busy = play_pending.kind != JOB_NONE || fetch_pending.kind != JOB_NONE ||
+				metadata_pending.kind != JOB_NONE || running_kind != JOB_NONE;
 	pthread_mutex_unlock(&job_lock);
 	return busy;
 }
@@ -701,6 +793,11 @@ static void fetch_ahead(void) {
 	char path[512], id[YANDEX_ID_MAX], real[512];
 	if (current < 0 || !playlist_path_at(current + 1, path, sizeof(path)) || !yandexcache_owns(path)) {
 		return; // nothing after it, or saved on the card, or not ours
+	}
+	// Only the next track, and only after the current download has finished:
+	// a prefetch never opens alongside the audio stream.
+	if (yandexcache_busy() || worker_fetching()) {
+		return;
 	}
 	if (access(path, F_OK) == 0 || growfile_is_growing(path)) {
 		request_metadata(path, false);

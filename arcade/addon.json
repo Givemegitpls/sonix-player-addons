@@ -1,0 +1,9 @@
+{
+	"api": 2,
+	"title": "Arcade",
+	"titles": { "Russian": "Аркада" },
+	"section": "more",
+	"version": "0.1.0",
+	"icon": "icon.png",
+	"unload": "leave"
+}

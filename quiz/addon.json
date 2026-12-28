@@ -1,9 +1,9 @@
 {
-  "api": 1,
+  "api": 2,
   "title": "Quiz",
   "titles": { "Russian": "Викторина", "Italiano": "Quiz" },
   "section": "more",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "icon": "icon.png",
   "unload": "leave"
 }

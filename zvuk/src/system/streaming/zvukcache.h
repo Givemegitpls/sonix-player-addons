@@ -11,9 +11,13 @@
 // Zvuk tracks downloaded to the card and played like any other file: the
 // Yandex cache (yandexcache.h) for Zvuk, with what is particular to it:
 //
-//   * one GET per file, resumed with a Range from where it stopped when the
-//     connection drops; an address refused (they expire) is asked for again
-//     -- the same quality only, or two files would be spliced into one;
+//   * ranged windows of 4 MB: each is a closed Range request, because Zvuk's
+//     storage hosts drop long connections and a window lost costs four
+//     megabytes rather than the track. A short or dropped window continues
+//     from the next byte, and a server that ignores Range (200 instead of 206)
+//     is accepted only from byte 0, failing clearly at any later offset; an
+//     address refused (they expire) is asked for again -- the same quality
+//     only, or two files would be spliced into one;
 //   * a "flac" file is FLAC inside a plain, non-fragmented MP4 (or, now and
 //     then, a native FLAC). It is unwrapped on the way to the card into an
 //     ordinary .flac (mp4flac.c): the header from the moov, then the mdat's
@@ -74,6 +78,11 @@ bool zvukcache_fetch(const char *track_id, const zvuk_stream_t *stream, FILE *ou
 void zvukcache_fetch_cancel(void);
 
 // The tags beside the file ("<file>.tags") and the cover ("<stem>.jpg").
+// Audio starts first: fetch_track() calls the audio cache first and writes the
+// tags and fetches the cover only after the audio download/prebuffer has begun.
+// A failed cover is logged and skipped; it never blocks the audio.
+void zvukcache_write_tags(const zvuk_track_t *track, const char *path);
+void zvukcache_write_cover(const zvuk_track_t *track, const char *path);
 void zvukcache_write_sidecars(const zvuk_track_t *track, const char *path);
 
 bool zvukcache_owns(const char *path);

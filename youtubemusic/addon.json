@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "title": "YouTube Music",
+  "titles": { "Russian": "YouTube Music" },
+  "section": "streaming",
+  "version": "0.1.0",
+  "icon": "icon.png",
+  "unload": "leave",
+  "service": true,
+  "owns_paths": ["Addons/youtubemusic/cache/"],
+  "cache_path": "Addons/youtubemusic/cache/"
+}

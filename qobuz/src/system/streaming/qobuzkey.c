@@ -289,7 +289,7 @@ bool qobuzkey_fetch(qobuzkey_t *out) {
 	snprintf(url, sizeof(url), "%s%s", PLAYER_BASE, bundle);
 
 	http_stream_t stream;
-	if (!http_stream_open(&stream, url, FETCH_TIMEOUT_SECS)) {
+	if (!http_stream_open(&stream, url, &(http_stream_opts_t){ .timeout_secs = FETCH_TIMEOUT_SECS })) {
 		printf("qobuzkey: %s did not open (%s)\n", url, http_last_error());
 		return false;
 	}
