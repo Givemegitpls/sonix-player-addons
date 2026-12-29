@@ -1,0 +1,449 @@
+{
+  "schema": 1,
+  "repo": "Givemegitpls/sonix-player-addons",
+  "addons": [
+    {
+      "id": "2048",
+      "version": "0.3.1",
+      "title": "2048",
+      "titles": {
+        "Russian": "2048"
+      },
+      "section": "more",
+      "tag": "2048-v0.3.1",
+      "asset": "2048.zip",
+      "size": 44293,
+      "sha256": "82b3c345691300f0bb0b37a5df07d077998d738522a46106dc4908f7ff485209",
+      "so_size": 74876,
+      "so_sha256": "71e85576e5a76c6787b6903a5e1c55ce4c3c6a967ea8a8c58ad987dc99ab53ab",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/2048-v0.3.1/2048.zip"
+    },
+    {
+      "id": "addonstore",
+      "version": "0.5.1",
+      "title": "Store",
+      "titles": {
+        "Russian": "Магазин"
+      },
+      "section": "more",
+      "tag": "addonstore-v0.5.1",
+      "asset": "addonstore.zip",
+      "size": 67149,
+      "sha256": "108796d58617bad4b1bd7e52c765e0189ef98b5a349f51644b0e47d47d2af3d1",
+      "so_size": 113964,
+      "so_sha256": "b7bf3431587b9f45e0aa778ac92473f556dc2541e005efbc36b4a617feecb1cb",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/addonstore-v0.5.1/addonstore.zip"
+    },
+    {
+      "id": "airhockey",
+      "version": "0.1.1",
+      "title": "Air Hockey",
+      "titles": {
+        "Russian": "Аэрохоккей"
+      },
+      "section": "more",
+      "tag": "airhockey-v0.1.1",
+      "asset": "airhockey.zip",
+      "size": 47250,
+      "sha256": "bf90310559fce1e5f73997d227ce1149ea8ea51ac2abca8d10ed2de1c6a875f5",
+      "so_size": 75100,
+      "so_sha256": "e85bbddd827f86f2c21ffd1ce155f4e8595a69345553df1302f995d623316e1f",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/airhockey-v0.1.1/airhockey.zip"
+    },
+    {
+      "id": "arcade",
+      "version": "0.1.1",
+      "title": "Arcade",
+      "titles": {
+        "Russian": "Аркада"
+      },
+      "section": "more",
+      "tag": "arcade-v0.1.1",
+      "asset": "arcade.zip",
+      "size": 2339699,
+      "sha256": "e0713154d54851652ea6c8883d529149b7280e6b2d19108810e9aa6a8b6072db",
+      "so_size": 413716,
+      "so_sha256": "e7658a80bf36d4ca94cd85a57833d2db67e84b774cd10710ef6c089eb3e77225",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/arcade-v0.1.1/arcade.zip"
+    },
+    {
+      "id": "arcanoid",
+      "version": "0.1.1",
+      "title": "Arcanoid",
+      "titles": {
+        "Russian": "Арканоид"
+      },
+      "section": "more",
+      "tag": "arcanoid-v0.1.1",
+      "asset": "arcanoid.zip",
+      "size": 47485,
+      "sha256": "b7938bdfc1cb3758c147a8bda4acadfd919eea7c014c44cfb74f8309f68c7414",
+      "so_size": 79164,
+      "so_sha256": "f1999032ae73a3130be877a484cd457c500f2153bdaa9be2704a734e94ded789",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/arcanoid-v0.1.1/arcanoid.zip"
+    },
+    {
+      "id": "books",
+      "version": "0.1.1",
+      "title": "Books",
+      "titles": {
+        "Russian": "Книги"
+      },
+      "section": "more",
+      "tag": "books-v0.1.1",
+      "asset": "books.zip",
+      "size": 3947986,
+      "sha256": "163863037c2c93d05e29f0cc10d26d5425deee3859c4783be4793f82054998ab",
+      "so_size": 280976,
+      "so_sha256": "156b9c268925f8ee619b138f90103e0997a9f49b192481c05053537f6428f56b",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/books-v0.1.1/books.zip"
+    },
+    {
+      "id": "cassette",
+      "version": "0.5.1",
+      "title": "Cassette",
+      "titles": {
+        "Russian": "Кассета",
+        "Italiano": "Cassetta"
+      },
+      "section": "music",
+      "tag": "cassette-v0.5.1",
+      "asset": "cassette.zip",
+      "size": 177875,
+      "sha256": "f52fabdaa66807d985d8662cf1ec854f23b04f6768a2f45e6c80102b00b34d34",
+      "so_size": 52696,
+      "so_sha256": "80883e5a329ed03a12b6978b013b11db4b5113b3fdf0d0ea4f98479985919929",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/cassette-v0.5.1/cassette.zip"
+    },
+    {
+      "id": "crossyroad",
+      "version": "0.1.1",
+      "title": "Crossy Road",
+      "titles": {
+        "Russian": "Crossy Road"
+      },
+      "section": "more",
+      "tag": "crossyroad-v0.1.1",
+      "asset": "crossyroad.zip",
+      "size": 67259,
+      "sha256": "f45cbcfc48d46615a4684f4a5efe6a2ca10ae96c84ba00709d07692af47c949a",
+      "so_size": 182584,
+      "so_sha256": "57829b9a6736f817e964ecd6e5d58fd9db68fe7f2e902038da3cab78934c9e37",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/crossyroad-v0.1.1/crossyroad.zip"
+    },
+    {
+      "id": "daily",
+      "version": "0.3.1",
+      "title": "Daily",
+      "titles": {
+        "Russian": "Трек дня",
+        "English": "Daily",
+        "Italiano": "Brano del giorno"
+      },
+      "section": "music",
+      "tag": "daily-v0.3.1",
+      "asset": "daily.zip",
+      "size": 36845,
+      "sha256": "ba68532013e44d6af66ea19e6e62535975b5c9b0f1bd934e61e07a64e51b553f",
+      "so_size": 56904,
+      "so_sha256": "15832773155e901e5fb1e49fc313078266efed032aa6579a631f5d1f748cc215",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/daily-v0.3.1/daily.zip"
+    },
+    {
+      "id": "dino",
+      "version": "0.3.1",
+      "title": "Dino",
+      "titles": {
+        "Russian": "Динозаврик",
+        "Italiano": "Dino"
+      },
+      "section": "more",
+      "tag": "dino-v0.3.1",
+      "asset": "dino.zip",
+      "size": 44924,
+      "sha256": "7323b321d598befced113c9ff399b0be99fc0747854892a948b4870413543f93",
+      "so_size": 75064,
+      "so_sha256": "5f6ebb85a5ad5496ef78a56617298ae1c4dbbc7324ae89eb7a53c9126eb954da",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/dino-v0.3.1/dino.zip"
+    },
+    {
+      "id": "flappybird",
+      "version": "0.3.1",
+      "title": "Flappy Bird",
+      "titles": {
+        "Russian": "Flappy Bird",
+        "Italiano": "Flappy Bird"
+      },
+      "section": "more",
+      "tag": "flappybird-v0.3.1",
+      "asset": "flappybird.zip",
+      "size": 182942,
+      "sha256": "7c0c2a20f9439e2cf76292bbdf5b271f47da4ace6e748e51ae556daa310fd5b1",
+      "so_size": 78440,
+      "so_sha256": "afad6ccf3156382a19fde42391316b91d325b7e58658dc0ef6fdd5c8311d290c",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/flappybird-v0.3.1/flappybird.zip"
+    },
+    {
+      "id": "gearboy",
+      "version": "0.3.1",
+      "title": "Gearboy",
+      "titles": {
+        "Russian": "Gearboy",
+        "Italiano": "Gearboy"
+      },
+      "section": "more",
+      "tag": "gearboy-v0.3.1",
+      "asset": "gearboy.zip",
+      "size": 776670,
+      "sha256": "6805b55fbef20a7a1b39b43f4b26d8bc99cb9ef8dfa7b16b5f6bdf5779159c2f",
+      "so_size": 2622136,
+      "so_sha256": "76ad8c965c58c9d29eb4ed6514d50bc1052de9b6923f5ca793a2beb12ea6f1df",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/gearboy-v0.3.1/gearboy.zip"
+    },
+    {
+      "id": "gravity",
+      "version": "0.3.1",
+      "title": "Gravity Defied",
+      "titles": {
+        "Russian": "Gravity Defied",
+        "Italiano": "Gravity Defied"
+      },
+      "section": "more",
+      "tag": "gravity-v0.3.1",
+      "asset": "gravity.zip",
+      "size": 879134,
+      "sha256": "7d912644b45e4268432cd767efa7abd5329957abcc6c93c45b8c7bae8ee07f13",
+      "so_size": 2515092,
+      "so_sha256": "200a0f9d2096d410af5a38c05c2d836977d60bb37a469a2d2d28299365e73569",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/gravity-v0.3.1/gravity.zip"
+    },
+    {
+      "id": "hexagon",
+      "version": "0.1.1",
+      "title": "Hexagon",
+      "titles": {
+        "Russian": "Гексагон"
+      },
+      "section": "more",
+      "tag": "hexagon-v0.1.1",
+      "asset": "hexagon.zip",
+      "size": 50028,
+      "sha256": "2a51306a2e119d2673e3ce964ae457b66504b8124e9de7624765a39f057730f6",
+      "so_size": 72580,
+      "so_sha256": "e2aec792588603d43691df27a9523abd3fcdbf8584abf17c431fd743eb5420a2",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/hexagon-v0.1.1/hexagon.zip"
+    },
+    {
+      "id": "hopper",
+      "version": "0.2.1",
+      "title": "Hopper",
+      "titles": {
+        "Russian": "Hopper"
+      },
+      "section": "more",
+      "tag": "hopper-v0.2.1",
+      "asset": "hopper.zip",
+      "size": 44495,
+      "sha256": "aca81410107f241e866c34ff48cba319852ad1106b49ba4ecec6298233b4463c",
+      "so_size": 61368,
+      "so_sha256": "f74a0d0d21fb809aabb5c325e7cc089ee935efdadce025ecc0977fbbe4d8719b",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/hopper-v0.2.1/hopper.zip"
+    },
+    {
+      "id": "ipod",
+      "version": "0.2.1",
+      "title": "iPod",
+      "titles": {
+        "Russian": "iPod"
+      },
+      "section": "music",
+      "tag": "ipod-v0.2.1",
+      "asset": "ipod.zip",
+      "size": 47811,
+      "sha256": "f57b3b88686e5ec408dba579fc486eb4ba6e845a11872566b1feea43341e7b4d",
+      "so_size": 75248,
+      "so_sha256": "dd8b2b7f2e94b909f7b0177b9ef23eb21d1326f6158deedf8b7911a3fd850067",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/ipod-v0.2.1/ipod.zip"
+    },
+    {
+      "id": "mines",
+      "version": "0.1.1",
+      "title": "Mines",
+      "titles": {
+        "Russian": "Сапёр"
+      },
+      "section": "more",
+      "tag": "mines-v0.1.1",
+      "asset": "mines.zip",
+      "size": 51003,
+      "sha256": "a8b8eff95f5590bfeeb52dadbc95cdb488e7e177084d3e595e419ef9bf16a3d1",
+      "so_size": 82040,
+      "so_sha256": "048882db787e0357371b9d691c083d07c689d1427fce6a123ef29f8a8dc510e7",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/mines-v0.1.1/mines.zip"
+    },
+    {
+      "id": "qobuz",
+      "version": "0.2.1",
+      "title": "Qobuz",
+      "titles": {
+        "Russian": "Qobuz",
+        "Italiano": "Qobuz"
+      },
+      "section": "streaming",
+      "tag": "qobuz-v0.2.1",
+      "asset": "qobuz.zip",
+      "size": 104234,
+      "sha256": "b34f3ad484983e96f548db8f7c7e0d935b46ab5ecf0fea82e8f4e037b0f566b0",
+      "so_size": 166156,
+      "so_sha256": "782273fbc260763a718ddf4c8b534c1cb14bef3238427754395649de82c93478",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/qobuz-v0.2.1/qobuz.zip"
+    },
+    {
+      "id": "quiz",
+      "version": "0.13.1",
+      "title": "Quiz",
+      "titles": {
+        "Russian": "Викторина",
+        "Italiano": "Quiz"
+      },
+      "section": "more",
+      "tag": "quiz-v0.13.1",
+      "asset": "quiz.zip",
+      "size": 71642,
+      "sha256": "f7d43f230d2be92361ad1a3b5afc7b48389af849aa4d7638aa4833c289aab295",
+      "so_size": 124000,
+      "so_sha256": "78700f9311f362e2f70d91d93be410a34471a3937591baec107bb4b2452d47ca",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/quiz-v0.13.1/quiz.zip"
+    },
+    {
+      "id": "snake",
+      "version": "0.1.1",
+      "title": "Snake",
+      "titles": {
+        "Russian": "Змейка"
+      },
+      "section": "more",
+      "tag": "snake-v0.1.1",
+      "asset": "snake.zip",
+      "size": 45173,
+      "sha256": "d974b2c88ad476f7b846a1d6e8f0d757d4bc09fffd76a0c8e0c24eeb5cfcdef7",
+      "so_size": 75072,
+      "so_sha256": "6b37ea798e7dd2aa3764a4ecea894889a977f3c6d6449fda91b33abe31b83707",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/snake-v0.1.1/snake.zip"
+    },
+    {
+      "id": "subsonic",
+      "version": "0.3.1",
+      "title": "Subsonic",
+      "titles": {
+        "Russian": "Subsonic"
+      },
+      "section": "streaming",
+      "tag": "subsonic-v0.3.1",
+      "asset": "subsonic.zip",
+      "size": 88569,
+      "sha256": "b571ff2009a7cf13fa7dad4eb6574451c0803bb154d1fa31111ef3f2be3fb3b0",
+      "so_size": 176336,
+      "so_sha256": "39fa4478aa8d407f94ec08d0f3107be5f93f3946f5fbab114be05587137f7845",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/subsonic-v0.3.1/subsonic.zip"
+    },
+    {
+      "id": "tetris",
+      "version": "0.1.1",
+      "title": "Tetris",
+      "titles": {
+        "Russian": "Тетрис"
+      },
+      "section": "more",
+      "tag": "tetris-v0.1.1",
+      "asset": "tetris.zip",
+      "size": 49545,
+      "sha256": "935e89acac87dead0fe83b55d09bfde683f293cc402fe751b57f05794f23f09b",
+      "so_size": 80076,
+      "so_sha256": "e3f80f623249712f6ca4884f84ef00dfda31960e40c278b0ac3db825b2d40b79",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/tetris-v0.1.1/tetris.zip"
+    },
+    {
+      "id": "tictactoe",
+      "version": "0.3.1",
+      "title": "Tic Tac Toe",
+      "titles": {
+        "Russian": "Крестики-нолики",
+        "Italiano": "Tris"
+      },
+      "section": "more",
+      "tag": "tictactoe-v0.3.1",
+      "asset": "tictactoe.zip",
+      "size": 42657,
+      "sha256": "ed7df0f368c3583feb6196e810c54fb8942b0bc910186eb91bb273d26b20ae5a",
+      "so_size": 70752,
+      "so_sha256": "87847a5d4000e9c1ecf1e1f1b904ace97d6d171f6e799be02ef8e8fb0bc11b6d",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/tictactoe-v0.3.1/tictactoe.zip"
+    },
+    {
+      "id": "tower",
+      "version": "0.2.1",
+      "title": "Tower",
+      "titles": {
+        "Russian": "Tower"
+      },
+      "section": "more",
+      "tag": "tower-v0.2.1",
+      "asset": "tower.zip",
+      "size": 43992,
+      "sha256": "29b660d7b44a65f650aa1a6b3b2f6ac142c0fce7bae01041d40488aed98b5cd8",
+      "so_size": 61496,
+      "so_sha256": "e078a818e933e56e90f020f9b8d971e55c6661c9149d4afb17938c338ff980af",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/tower-v0.2.1/tower.zip"
+    },
+    {
+      "id": "wireguard",
+      "version": "0.1.1",
+      "title": "WireGuard",
+      "titles": {
+        "Russian": "WireGuard"
+      },
+      "section": "wireless",
+      "tag": "wireguard-v0.1.1",
+      "asset": "wireguard.zip",
+      "size": 3630455,
+      "sha256": "8ea764e6d4ccb8776306c04dfa3d4e75b4c1edba0ad2067d926be4554484508d",
+      "so_size": 64048,
+      "so_sha256": "35add9105733d869d224da6de7be98d75275546da09e84bc681835bd440904cc",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/wireguard-v0.1.1/wireguard.zip"
+    },
+    {
+      "id": "yandex",
+      "version": "0.2.1",
+      "title": "Yandex Music",
+      "titles": {
+        "Russian": "Яндекс Музыка",
+        "Italiano": "Yandex Music"
+      },
+      "section": "streaming",
+      "tag": "yandex-v0.2.1",
+      "asset": "yandex.zip",
+      "size": 153711,
+      "sha256": "f5be38c528ca52ea1f32825ecb51346254e40b214a5125894e878179496979e3",
+      "so_size": 311980,
+      "so_sha256": "dbf08c311bae77710823501a0aa7b5e514f3a9e48b9fbed5106cc3664f57f1ac",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/yandex-v0.2.1/yandex.zip"
+    },
+    {
+      "id": "youtube",
+      "version": "0.1.1",
+      "title": "YouTube",
+      "titles": {
+        "Russian": "YouTube"
+      },
+      "section": "streaming",
+      "tag": "youtube-v0.1.1",
+      "asset": "youtube.zip",
+      "size": 108689,
+      "sha256": "09ec9eb193bd767823c996609a2d65bf9b541da16eebfeb1eb908e3cc745018a",
+      "so_size": 195060,
+      "so_sha256": "7f0b8744488b1363767d06868052543df0f9d38840e117881203d8eb9c0b67c1",
+      "url": "https://github.com/Givemegitpls/sonix-player-addons/releases/download/youtube-v0.1.1/youtube.zip"
+    }
+  ]
+}
