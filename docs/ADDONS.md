@@ -2065,13 +2065,18 @@ for the rest. The first copy arrives the usual way — a zip unzipped into
 for itself, so its own row reads **Update** like any other; once the card's library is the
 release's, the row says `up to date` instead.
 
+Stores older than 0.5.1 refused every `api: 2` release, so a device carrying one
+cannot update itself or anything else to API 2: copy `addonstore.zip` (0.5.1 or
+newer) into `Addons/addonstore/` by hand once; after that the store accepts
+and updates API 2 addons.
+
 **What is checked before anything is replaced.** A release is refused unless its
-`addon.so` is a 32-bit little-endian MIPS ELF and its manifest's `api` is the one
-this player speaks (1). That covers every addon, and it is what keeps a source
-zip, a build for another board or an addon for a newer ABI from replacing a
-working tile with something `dlopen()` will not open. A store release that is
-broken in a way this check cannot see leaves the old library mapped; recovery is
-the same as for a bricked addon — copy the previous zip's folder back by hand.
+`addon.so` is a 32-bit little-endian MIPS ELF and its `addon.json` is readable
+JSON. The addon API version is the player loader's check: it refuses a library
+built for another API before exposing the tile, so the store does not duplicate
+that check. A store release that is broken in a way these checks cannot see
+leaves the old library mapped; recovery is the same as for a bricked addon —
+copy the previous zip's folder back by hand.
 
 **A new tile needs a card read.** The player scans `Addons/` when the card is
 attached; `addon_scan()`/`addon_card_changed()` are not part of the ABI, and

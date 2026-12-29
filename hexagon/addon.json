@@ -3,7 +3,7 @@
   "title": "Hexagon",
   "titles": { "Russian": "Гексагон" },
   "section": "more",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "icon.png",
   "unload": "leave"
 }

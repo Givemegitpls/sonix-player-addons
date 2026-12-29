@@ -3,7 +3,7 @@
   "title": "Daily",
   "titles": { "Russian": "Трек дня", "English": "Daily", "Italiano": "Brano del giorno" },
   "section": "music",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icon": "icon.png",
   "unload": "leave"
 }

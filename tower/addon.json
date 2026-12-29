@@ -3,7 +3,7 @@
 	"title": "Tower",
 	"titles": { "Russian": "Tower" },
 	"section": "more",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"icon": "icon.png",
 	"unload": "leave"
 }

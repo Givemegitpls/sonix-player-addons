@@ -3,7 +3,7 @@
   "title": "Quiz",
   "titles": { "Russian": "Викторина", "Italiano": "Quiz" },
   "section": "more",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "icon": "icon.png",
   "unload": "leave"
 }

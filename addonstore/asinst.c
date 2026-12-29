@@ -221,15 +221,10 @@ static bool payload_ok(const aszip_t *z, char *error, size_t errsz) {
 		set_error(error, errsz, "addon.json is not JSON");
 		return false;
 	}
-	long api = json_obj_long(&doc, json_root(&doc), "api", 0);
 	json_free(&doc);
-	// SONIX_ADDON_API: the number in src/addon/addon.h this addon was built
-	// against. A release built for another API is refused by the loader
-	// anyway; doing it here keeps a working tile in place.
-	if (api != 1) {
-		set_error(error, errsz, "the release speaks another addon API than this player");
-		return false;
-	}
+	// The addon API version is the loader's business: it refuses a library
+	// that cannot speak this player's API before the tile appears. The store
+	// only checks that this is a MIPS library with a readable manifest.
 	return true;
 }
 

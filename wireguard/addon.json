@@ -3,6 +3,6 @@
 	"title": "WireGuard",
 	"titles": { "Russian": "WireGuard" },
 	"section": "wireless",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"icon": "icon.png"
 }

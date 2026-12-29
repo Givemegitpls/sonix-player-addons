@@ -3,7 +3,7 @@
 	"title": "Cassette",
 	"titles": { "Russian": "Кассета", "Italiano": "Cassetta" },
 	"section": "music",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"icon": "icon.png",
 	"unload": "leave"
 }

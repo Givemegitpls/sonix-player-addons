@@ -5,7 +5,7 @@
 		"Russian": "Subsonic"
 	},
 	"section": "streaming",
-	"version": "0.3",
+	"version": "0.3.1",
 	"service": true,
 	"owns_paths": ["Addons/subsonic/cache/"],
 	"cache_path": "Addons/subsonic/cache/"

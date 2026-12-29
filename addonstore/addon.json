@@ -3,7 +3,7 @@
   "title": "Store",
   "titles": { "Russian": "Магазин" },
   "section": "more",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "icon": "icon.png",
   "owns_paths": ["Addons/addonstore/"],
   "cache_path": "Addons/addonstore/cache/",

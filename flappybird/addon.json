@@ -4,7 +4,7 @@
   "titles": { "Russian": "Flappy Bird", "Italiano": "Flappy Bird" },
   "section": "more",
   "order": 5,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icon": "icon.png",
   "unload": "leave"
 }

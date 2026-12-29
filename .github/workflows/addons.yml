@@ -299,6 +299,12 @@ jobs:
             gh release create "$TAG" build/release/*.zip build/release/*.json \
               --title "$TAG" --generate-notes
           fi
+          note="API 2 addons: an addon store older than 0.5.1 refuses them. Install addonstore 0.5.1 manually once (copy addonstore.zip into Addons/addonstore/); after that updates work from the store."
+          body="$(gh release view "$TAG" --json body --jq .body)"
+          if ! printf '%s' "$body" | grep -Fq "Install addonstore 0.5.1 manually once"; then
+            printf '%s\n\n%s\n' "$body" "$note" > /tmp/release-notes.txt
+            gh release edit "$TAG" --notes-file /tmp/release-notes.txt
+          fi
 
   # The store's catalogue and the copy old clients read, in one release. The
   # catalogue (`index.json`) is built out of the release list -- the newest
